@@ -1,0 +1,1175 @@
+/* ============================================================
+   МатАнализ — интерактивная подготовка к зачёту
+   Маршрутизация, рендер, прогресс, билеты, задачник, MathJax
+   ============================================================ */
+(function () {
+  "use strict";
+
+  const STORAGE_PROGRESS = "matan.progress.v1";
+  const STORAGE_SOLVED = "matan.solved.v1";
+  const STORAGE_LAST = "matan.last.v1";
+
+  const COURSE = window.MATAN_COURSE || [];
+  const TASKS = window.MATAN_TASKS || [];
+  const flat = [];
+
+  COURSE.forEach((mod, moduleIndex) => {
+    mod.lessons.forEach((lesson, lessonIndex) => {
+      flat.push({ mod, moduleIndex, lesson, lessonIndex, index: flat.length });
+    });
+  });
+
+  const totalLessons = flat.length;
+  const totalProof = flat.filter((x) => x.lesson.proof).length;
+
+  function loadSet(key) {
+    try {
+      const raw = safeGet(key);
+      const arr = raw ? JSON.parse(raw) : [];
+      return new Set(Array.isArray(arr) ? arr : []);
+    } catch (e) {
+      return new Set();
+    }
+  }
+  function safeGet(key) {
+    try { return localStorage.getItem(key); } catch (e) { return null; }
+  }
+  function safeSet(key, value) {
+    try { localStorage.setItem(key, value); return true; } catch (e) { return false; }
+  }
+
+  let completed = loadSet(STORAGE_PROGRESS);
+  let solvedTasks = loadSet(STORAGE_SOLVED);
+  let storageWarned = false;
+  const openModules = new Set();
+  let currentLessonId = null;
+  let currentTicketIndex = null;
+  let currentTicketTaskId = null;
+
+  const main = document.getElementById("main");
+  const nav = document.getElementById("courseNav");
+  const sidebar = document.getElementById("sidebar");
+  const backdrop = document.getElementById("backdrop");
+  const searchInput = document.getElementById("searchInput");
+  const resetBtn = document.getElementById("resetBtn");
+  const menuBtn = document.getElementById("menuBtn");
+  const topProgress = document.getElementById("topProgress");
+  const sideProgressText = document.getElementById("sideProgressText");
+  const sideProgressBar = document.getElementById("sideProgressBar");
+  const ticketsLink = document.getElementById("ticketsLink");
+  const tasksLink = document.getElementById("tasksLink");
+  const tasksLinkMeta = document.getElementById("tasksLinkMeta");
+  const cheatsheetLink = document.getElementById("cheatsheetLink");
+
+  function toast(text) {
+    const old = document.querySelector(".toast");
+    if (old) old.remove();
+    const el = document.createElement("div");
+    el.className = "toast show";
+    el.textContent = text;
+    document.body.appendChild(el);
+    setTimeout(() => el.classList.remove("show"), 2200);
+    setTimeout(() => el.remove(), 2600);
+  }
+
+  function warnStorage() {
+    if (storageWarned) return;
+    storageWarned = true;
+    toast("Браузер блокирует локальное хранилище — прогресс не сохранится");
+  }
+
+  function saveProgress() {
+    if (!safeSet(STORAGE_PROGRESS, JSON.stringify(Array.from(completed)))) warnStorage();
+  }
+  function saveSolved() {
+    if (!safeSet(STORAGE_SOLVED, JSON.stringify(Array.from(solvedTasks)))) warnStorage();
+  }
+
+  /* ---------- MathJax ---------- */
+
+  function typesetMath(target) {
+    const el = target || main;
+    if (window.MathJax && window.MathJax.typesetPromise) {
+      const ready = window.MathJax.startup && window.MathJax.startup.promise
+        ? window.MathJax.startup.promise
+        : Promise.resolve();
+      ready.then(() => window.MathJax.typesetPromise([el])).catch(() => {});
+    } else {
+      setTimeout(() => typesetMath(el), 120);
+    }
+  }
+
+  /* ---------- progress ---------- */
+
+  function moduleStats(mod) {
+    const done = mod.lessons.filter((l) => completed.has(l.id)).length;
+    return { done, total: mod.lessons.length };
+  }
+
+  function updateTasksLinkMeta() {
+    if (!tasksLinkMeta) return;
+    const solved = TASKS.filter((t) => solvedTasks.has(t.id)).length;
+    tasksLinkMeta.textContent = solved > 0
+      ? "решено " + solved + " из " + TASKS.length
+      : "задачи с проверкой";
+  }
+
+  function updateProgressUI() {
+    const done = flat.filter((x) => completed.has(x.lesson.id)).length;
+    const pct = totalLessons ? Math.round((done / totalLessons) * 100) : 0;
+    if (topProgress) topProgress.textContent = pct + "%";
+    if (sideProgressText) sideProgressText.textContent = done + " / " + totalLessons;
+    if (sideProgressBar) sideProgressBar.style.width = pct + "%";
+
+    document.querySelectorAll(".nav-lesson").forEach((el) => {
+      el.classList.toggle("done", completed.has(el.dataset.lessonId));
+    });
+    document.querySelectorAll(".nav-module").forEach((el) => {
+      const mod = COURSE.find((m) => m.id === el.dataset.moduleId);
+      if (!mod) return;
+      const stats = moduleStats(mod);
+      el.classList.toggle("done", stats.done === stats.total);
+    });
+    updateTasksLinkMeta();
+  }
+
+  function markComplete(lessonId) {
+    if (!lessonId || completed.has(lessonId)) return false;
+    completed.add(lessonId);
+    saveProgress();
+    updateProgressUI();
+    if (currentLessonId === lessonId) refreshCompleteButton();
+    return true;
+  }
+
+  function toggleComplete(lessonId) {
+    const id = lessonId || currentLessonId;
+    if (!id) return;
+    if (completed.has(id)) {
+      completed.delete(id);
+      toast("Отметка снята");
+    } else {
+      completed.add(id);
+      toast("Вопрос отмечен выученным");
+    }
+    saveProgress();
+    updateProgressUI();
+    refreshCompleteButton();
+    if (location.hash === "#/tickets") paintTicketPanel();
+  }
+
+  function refreshCompleteButton() {
+    const btn = main.querySelector("[data-complete]");
+    if (!btn || !currentLessonId) return;
+    const isDone = completed.has(currentLessonId);
+    btn.classList.toggle("done", isDone);
+    btn.textContent = isDone ? "Вопрос выучен" : "Отметить выученным";
+    btn.setAttribute("aria-pressed", isDone ? "true" : "false");
+    const badge = main.querySelector("[data-done-badge]");
+    if (badge) badge.hidden = !isDone;
+  }
+
+  /* ---------- sidebar ---------- */
+
+  function buildSidebar() {
+    nav.innerHTML = "";
+    COURSE.forEach((mod, moduleIndex) => {
+      const wrap = document.createElement("div");
+      wrap.className = "nav-module";
+      wrap.dataset.moduleId = mod.id;
+
+      const head = document.createElement("button");
+      head.type = "button";
+      head.className = "nav-module-head";
+      head.setAttribute("aria-expanded", "false");
+
+      const num = document.createElement("span");
+      num.className = "nav-num";
+      num.textContent = String(moduleIndex + 1).padStart(2, "0");
+
+      const title = document.createElement("span");
+      title.className = "nav-module-title";
+      title.textContent = mod.title;
+
+      const chevron = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      chevron.setAttribute("class", "nav-chevron");
+      chevron.setAttribute("viewBox", "0 0 24 24");
+      chevron.setAttribute("width", "14");
+      chevron.setAttribute("height", "14");
+      chevron.setAttribute("fill", "none");
+      chevron.setAttribute("stroke", "currentColor");
+      chevron.setAttribute("stroke-width", "2");
+      chevron.setAttribute("stroke-linecap", "round");
+      chevron.setAttribute("stroke-linejoin", "round");
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", "m9 18 6-6-6-6");
+      chevron.appendChild(path);
+
+      head.append(num, title, chevron);
+
+      const lessons = document.createElement("div");
+      lessons.className = "nav-lessons";
+
+      mod.lessons.forEach((lesson) => {
+        const link = document.createElement("a");
+        link.className = "nav-lesson";
+        link.href = "#/lesson/" + lesson.id;
+        link.dataset.lessonId = lesson.id;
+        link.dataset.search = (mod.title + " " + lesson.title + " " + lesson.theory)
+          .replace(/<[^>]*>/g, " ")
+          .toLowerCase();
+
+        const check = document.createElement("span");
+        check.className = "nav-check";
+        const label = document.createElement("span");
+        label.textContent = lesson.title + (lesson.proof ? " ★" : "");
+
+        link.append(check, label);
+        link.addEventListener("click", closeMobile);
+        lessons.appendChild(link);
+      });
+
+      head.addEventListener("click", () => {
+        const isOpen = wrap.classList.toggle("open");
+        head.setAttribute("aria-expanded", isOpen ? "true" : "false");
+        if (isOpen) openModules.add(mod.id);
+        else openModules.delete(mod.id);
+      });
+
+      wrap.append(head, lessons);
+      nav.appendChild(wrap);
+    });
+
+    if (COURSE.length) {
+      const first = nav.querySelector(".nav-module");
+      if (first) {
+        first.classList.add("open");
+        first.querySelector(".nav-module-head").setAttribute("aria-expanded", "true");
+        openModules.add(first.dataset.moduleId);
+      }
+    }
+  }
+
+  function setActiveNav(lessonId) {
+    document.querySelectorAll(".nav-lesson").forEach((el) => {
+      const active = el.dataset.lessonId === lessonId;
+      el.classList.toggle("active", active);
+      if (active) {
+        const mod = el.closest(".nav-module");
+        if (mod) {
+          mod.classList.add("open");
+          const head = mod.querySelector(".nav-module-head");
+          if (head) head.setAttribute("aria-expanded", "true");
+          openModules.add(mod.dataset.moduleId);
+          el.scrollIntoView({ block: "nearest" });
+        }
+      }
+    });
+  }
+
+  function filterNav(query) {
+    const q = query.trim().toLowerCase();
+    document.querySelectorAll(".nav-module").forEach((mod) => {
+      let visible = 0;
+      mod.querySelectorAll(".nav-lesson").forEach((link) => {
+        const match = !q || link.dataset.search.indexOf(q) !== -1;
+        link.classList.toggle("hidden", !match);
+        if (match) visible++;
+      });
+      mod.classList.toggle("hidden", visible === 0);
+      if (q) mod.classList.toggle("open", visible > 0);
+      else mod.classList.toggle("open", openModules.has(mod.dataset.moduleId));
+    });
+  }
+
+  /* ---------- mobile ---------- */
+
+  function openMobile() {
+    sidebar.classList.add("open");
+    backdrop.classList.add("show");
+  }
+  function closeMobile() {
+    sidebar.classList.remove("open");
+    backdrop.classList.remove("show");
+  }
+  menuBtn.addEventListener("click", () => {
+    if (sidebar.classList.contains("open")) closeMobile();
+    else openMobile();
+  });
+  backdrop.addEventListener("click", closeMobile);
+
+  function clearActiveLinks() {
+    document.querySelectorAll(".nav-lesson").forEach((el) => el.classList.remove("active"));
+    [ticketsLink, tasksLink, cheatsheetLink].forEach((el) => {
+      if (el) el.classList.remove("active");
+    });
+  }
+
+  /* ---------- home ---------- */
+
+  function renderHome() {
+    currentLessonId = null;
+    document.title = "МатАнализ — подготовка к зачёту";
+    window.scrollTo({ top: 0 });
+
+    const done = flat.filter((x) => completed.has(x.lesson.id)).length;
+    const pct = totalLessons ? Math.round((done / totalLessons) * 100) : 0;
+    const lastId = safeGet(STORAGE_LAST);
+    const lastItem = lastId ? flat.find((x) => x.lesson.id === lastId) : null;
+    const firstIncomplete = flat.find((x) => !completed.has(x.lesson.id));
+    const startItem = lastItem && !completed.has(lastItem.lesson.id)
+      ? lastItem
+      : (firstIncomplete || flat[0]);
+
+    const cards = COURSE.map((mod, index) => {
+      const stats = moduleStats(mod);
+      const modPct = stats.total ? Math.round((stats.done / stats.total) * 100) : 0;
+      const isDone = stats.done === stats.total;
+      const first = mod.lessons.find((l) => !completed.has(l.id)) || mod.lessons[0];
+      return (
+        '<a class="module-card' + (isDone ? " done" : "") + '" href="#/lesson/' + first.id + '">' +
+          '<div class="mc-top">' +
+            '<span class="mc-num">РАЗДЕЛ ' + String(index + 1).padStart(2, "0") + "</span>" +
+            (isDone ? '<span class="mc-done">Пройден</span>' : "") +
+          "</div>" +
+          '<h3 class="mc-title">' + escapeHtml(mod.title) + "</h3>" +
+          '<p class="mc-desc">' + escapeHtml(mod.desc) + "</p>" +
+          '<div class="mc-foot">' +
+            '<div class="mc-progress"><div class="mc-bar"><i style="width:' + modPct + '%"></i></div>' +
+            "<span>" + stats.done + "/" + stats.total + "</span></div>" +
+            '<span class="mc-arrow">&#8594;</span>' +
+          "</div>" +
+        "</a>"
+      );
+    }).join("");
+
+    const lastLabel = lastItem && !completed.has(lastItem.lesson.id) ? lastItem.lesson.title : "";
+
+    main.innerHTML =
+      '<div class="page">' +
+        '<section class="hero">' +
+          '<span class="hero-badge">Зачёт за 1 семестр &middot; 28 вопросов &middot; 11 с доказательством</span>' +
+          "<h1>Математический <span class=\"accent\">анализ</span></h1>" +
+          "<p>Дифференциальное и интегральное исчисление в одной интерактивной шпаргалке: определения, формулы, " +
+          "доказательства ключевых теорем, разбор билетов, задачник с проверкой и прогресс подготовки.</p>" +
+          '<div class="hero-actions">' +
+            '<a class="btn btn-primary" href="#/lesson/' + startItem.lesson.id + '">' +
+              (done === 0 ? "Начать подготовку" : (done === totalLessons ? "Повторить всё" : "Продолжить")) +
+            "</a>" +
+            '<a class="btn btn-ghost" href="#/tickets">Билеты</a>' +
+            '<a class="btn btn-ghost" href="#/tasks">Задачник</a>' +
+            '<a class="btn btn-ghost" href="#/cheatsheet">Шпаргалка</a>' +
+            '<button type="button" class="btn btn-ghost" id="scrollProgram">Программа</button>' +
+          "</div>" +
+          (lastLabel ? '<p class="hero-last">Последний открытый вопрос: <strong>' + escapeHtml(lastLabel) + "</strong></p>" : "") +
+        "</section>" +
+
+        '<div class="stats">' +
+          '<div class="stat"><div class="stat-value">' + COURSE.length + "</div><div class=\"stat-label\">разделов</div></div>" +
+          '<div class="stat"><div class="stat-value">' + totalLessons + "</div><div class=\"stat-label\">вопросов теории</div></div>" +
+          '<div class="stat"><div class="stat-value">' + totalProof + "</div><div class=\"stat-label\">с доказательством</div></div>" +
+          '<div class="stat"><div class="stat-value">' + pct + "<small>%</small></div><div class=\"stat-label\">прогресс</div></div>" +
+        "</div>" +
+
+        '<h2 class="section-title" id="program">Программа подготовки <span>' + COURSE.length + " разделов &middot; " + totalLessons + " вопросов</span></h2>" +
+        '<div class="modules-grid">' + cards + "</div>" +
+
+        '<div class="home-note">' +
+          "<div><strong>Как готовиться.</strong> Прочитайте вопрос, ответьте вслух, затем раскройте доказательство и проверьте себя квизом. " +
+          "Звёздочкой отмечены вопросы, где нужно знать доказательство. В разделе «Билеты» можно тянуть случайный вопрос, " +
+          "а в «Задачнике» — решать задачи с мгновенной проверкой. Прогресс сохраняется в браузере.</div>" +
+        "</div>" +
+      "</div>";
+
+    const scrollBtn = document.getElementById("scrollProgram");
+    if (scrollBtn) {
+      scrollBtn.addEventListener("click", () => {
+        const program = document.getElementById("program");
+        if (program) program.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    }
+
+    clearActiveLinks();
+    updateProgressUI();
+    typesetMath(main);
+  }
+
+  /* ---------- lesson ---------- */
+
+  function renderLesson(item) {
+    const { mod, lesson } = item;
+    currentLessonId = lesson.id;
+    safeSet(STORAGE_LAST, lesson.id);
+    document.title = lesson.title + " — МатАнализ";
+
+    const isDone = completed.has(lesson.id);
+    const prev = flat[item.index - 1];
+    const next = flat[item.index + 1];
+    const number = item.index + 1;
+
+    main.innerHTML =
+      '<div class="page">' +
+        '<nav class="breadcrumbs" aria-label="Хлебные крошки">' +
+          '<a href="#/">Курс</a><span class="sep">/</span>' +
+          "<span>" + escapeHtml(mod.title) + "</span><span class=\"sep\">/</span>" +
+          "<span>" + escapeHtml(lesson.title) + "</span>" +
+        "</nav>" +
+
+        '<header class="lesson-head">' +
+          '<span class="lesson-kicker">Вопрос ' + String(number).padStart(2, "0") + " &middot; " + escapeHtml(mod.title) + "</span>" +
+          '<h1 class="lesson-title">' + escapeHtml(lesson.title) + "</h1>" +
+          '<div class="lesson-meta">' +
+            "<span>" + (lesson.minutes || 8) + " минут</span>" +
+            (lesson.proof ? '<span class="proof-badge">★ нужно знать с доказательством</span>' : "<span>Базовый вопрос</span>") +
+            '<span class="lesson-done-badge" data-done-badge' + (isDone ? "" : " hidden") + ">Вопрос выучен</span>" +
+          "</div>" +
+        "</header>" +
+
+        '<article class="theory">' + (lesson.theory || "") + "</article>" +
+        '<div data-quiz-slot></div>' +
+
+        '<footer class="lesson-footer">' +
+          '<button type="button" class="btn complete-btn' + (isDone ? " done" : "") + '" data-complete aria-pressed="' + (isDone ? "true" : "false") + '">' +
+            (isDone ? "Вопрос выучен" : "Отметить выученным") +
+          "</button>" +
+          (prev
+            ? '<a class="lesson-nav-btn prev" href="#/lesson/' + prev.lesson.id + '"><span><span class="lnb-label">Назад</span><span class="lnb-title">' + escapeHtml(prev.lesson.title) + "</span></span></a>"
+            : "") +
+          (next
+            ? '<a class="lesson-nav-btn next" href="#/lesson/' + next.lesson.id + '"><span><span class="lnb-label">Далее</span><span class="lnb-title">' + escapeHtml(next.lesson.title) + "</span></span></a>"
+            : "") +
+        "</footer>" +
+      "</div>";
+
+    const quiz = buildQuiz(lesson);
+    if (quiz) {
+      const slot = main.querySelector("[data-quiz-slot]");
+      if (slot) slot.appendChild(quiz);
+    }
+
+    const completeBtn = main.querySelector("[data-complete]");
+    if (completeBtn) completeBtn.addEventListener("click", () => toggleComplete(lesson.id));
+
+    setActiveNav(lesson.id);
+    [ticketsLink, tasksLink, cheatsheetLink].forEach((el) => {
+      if (el) el.classList.remove("active");
+    });
+    updateProgressUI();
+    window.scrollTo({ top: 0 });
+    closeMobile();
+    typesetMath(main);
+  }
+
+  /* ---------- quiz ---------- */
+
+  function buildQuiz(lesson) {
+    if (!lesson.quiz || !lesson.quiz.length) return null;
+    const section = document.createElement("section");
+    section.className = "quiz";
+
+    const head = document.createElement("div");
+    head.className = "quiz-head";
+    const icon = document.createElement("span");
+    icon.className = "q-icon";
+    icon.textContent = "?";
+    const title = document.createElement("h3");
+    title.textContent = "Проверьте себя";
+    head.append(icon, title);
+
+    const body = document.createElement("div");
+    body.className = "quiz-body";
+    let correctCount = 0;
+
+    lesson.quiz.forEach((item) => {
+      const wrap = document.createElement("div");
+      wrap.className = "quiz-item";
+
+      const q = document.createElement("div");
+      q.className = "quiz-q";
+      q.textContent = item.q;
+      wrap.appendChild(q);
+
+      const options = document.createElement("div");
+      options.className = "quiz-options";
+      const buttons = [];
+
+      item.options.forEach((option, index) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "quiz-option";
+
+        const key = document.createElement("span");
+        key.className = "opt-key";
+        key.textContent = String.fromCharCode(65 + index);
+
+        const text = document.createElement("span");
+        text.textContent = option;
+
+        btn.append(key, text);
+        btn.addEventListener("click", () => {
+          const correct = index === item.answer;
+          btn.classList.add(correct ? "correct" : "wrong");
+          if (!correct) buttons[item.answer].classList.add("correct");
+          buttons.forEach((b) => { b.disabled = true; });
+
+          const explain = document.createElement("div");
+          explain.className = "quiz-explain show" + (correct ? "" : " bad");
+          explain.textContent = item.explain;
+          wrap.appendChild(explain);
+
+          if (correct) {
+            correctCount++;
+            if (correctCount === lesson.quiz.length) {
+              const added = markComplete(lesson.id);
+              toast(added ? "Верно! Вопрос засчитан" : "Верно!");
+            } else {
+              toast("Верно!");
+            }
+          } else {
+            const retry = document.createElement("button");
+            retry.type = "button";
+            retry.className = "quiz-retry";
+            retry.textContent = "Попробовать ещё раз";
+            retry.addEventListener("click", () => {
+              buttons.forEach((b) => {
+                b.disabled = false;
+                b.classList.remove("correct", "wrong");
+              });
+              explain.remove();
+              retry.remove();
+            });
+            wrap.appendChild(retry);
+          }
+        });
+
+        buttons.push(btn);
+        options.appendChild(btn);
+      });
+
+      wrap.appendChild(options);
+      body.appendChild(wrap);
+    });
+
+    section.append(head, body);
+    return section;
+  }
+
+  /* ---------- practice helpers ---------- */
+
+  const MODULE_TASK_TOPICS = {
+    derivatives: ["Производная", "Неявная функция", "Параметрическая функция"],
+    differential: ["Дифференциал", "Производная"],
+    "mean-theorems": ["Лопиталь", "Тейлор"],
+    "function-study": ["Исследование функций", "Асимптоты"],
+    taylor: ["Тейлор"],
+    integrals: ["Интегралы"]
+  };
+
+  const taskViews = new Map();
+
+  function hashString(str) {
+    let h = 2166136261;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+
+  function mulberry32(seed) {
+    let a = seed;
+    return function () {
+      a |= 0;
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function getTaskView(task) {
+    if (taskViews.has(task.id)) return taskViews.get(task.id);
+    const rng = mulberry32(hashString(task.id));
+    const order = task.options.map((_, i) => i);
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      const tmp = order[i];
+      order[i] = order[j];
+      order[j] = tmp;
+    }
+    const view = {
+      options: order.map((i) => task.options[i]),
+      answer: order.indexOf(task.answer)
+    };
+    taskViews.set(task.id, view);
+    return view;
+  }
+
+  function tasksForModule(modId) {
+    const topics = MODULE_TASK_TOPICS[modId] || [];
+    const matched = TASKS.filter((t) => topics.indexOf(t.topic) !== -1);
+    return matched.length ? matched : TASKS;
+  }
+
+  function pickTicketTask(item) {
+    let pool = tasksForModule(item.mod.id);
+    const unsolved = pool.filter((t) => !solvedTasks.has(t.id));
+    if (unsolved.length) pool = unsolved;
+    if (pool.length > 1 && currentTicketTaskId) {
+      const other = pool.filter((t) => t.id !== currentTicketTaskId);
+      if (other.length) pool = other;
+    }
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  function practiceOptionsHtml(task, solved) {
+    const view = getTaskView(task);
+    return view.options.map((option, i) => {
+      const isCorrect = i === view.answer;
+      return (
+        '<button type="button" class="quiz-option practice-option' +
+          (solved && isCorrect ? " correct" : "") +
+        '" data-option="' + i + '">' +
+          '<span class="opt-key">' + String.fromCharCode(65 + i) + "</span>" +
+          "<span>" + escapeHtml(option) + "</span>" +
+        "</button>"
+      );
+    }).join("");
+  }
+
+  function practiceActionsHtml() {
+    return (
+      '<div class="practice-actions">' +
+        '<button type="button" class="quiz-retry practice-show">Показать решение</button>' +
+        '<button type="button" class="quiz-retry practice-reset" hidden>Решить заново</button>' +
+      "</div>"
+    );
+  }
+
+  function bindPracticeCard(card, task, onSolved) {
+    const view = getTaskView(task);
+    const buttons = Array.from(card.querySelectorAll(".practice-option"));
+    const explain = card.querySelector(".practice-explain");
+    const solution = card.querySelector(".practice-solution");
+    const showBtn = card.querySelector(".practice-show");
+    const resetBtn = card.querySelector(".practice-reset");
+    const status = card.querySelector(".task-status");
+
+    buttons.forEach((btn, index) => {
+      btn.addEventListener("click", () => {
+        const correct = index === view.answer;
+        btn.classList.add(correct ? "correct" : "wrong");
+        if (!correct) buttons[view.answer].classList.add("correct");
+        buttons.forEach((b) => { b.disabled = true; });
+
+        explain.classList.add("show");
+        explain.classList.toggle("bad", !correct);
+        explain.textContent = task.explain;
+        resetBtn.hidden = false;
+
+        if (correct) {
+          card.classList.add("done");
+          status.textContent = "Решено";
+          const added = !solvedTasks.has(task.id);
+          if (added) {
+            solvedTasks.add(task.id);
+            saveSolved();
+            updateTasksLinkMeta();
+          }
+          if (onSolved) onSolved(added);
+          toast(added ? "Задача решена" : "Верно!");
+        } else {
+          toast("Неверно — посмотрите пояснение");
+        }
+      });
+    });
+
+    resetBtn.addEventListener("click", () => {
+      buttons.forEach((b) => {
+        b.disabled = false;
+        b.classList.remove("correct", "wrong");
+      });
+      explain.classList.remove("show", "bad");
+      explain.textContent = "";
+      resetBtn.hidden = true;
+    });
+
+    showBtn.addEventListener("click", () => {
+      const shown = solution.classList.toggle("show");
+      showBtn.textContent = shown ? "Скрыть решение" : "Показать решение";
+      if (shown) typesetMath(solution);
+    });
+  }
+
+  /* ---------- tickets ---------- */
+
+  function ticketMapHtml() {
+    return flat.map((item, i) =>
+      '<button type="button" class="ticket-map-btn' +
+        (item.lesson.proof ? " proof" : "") +
+        (completed.has(item.lesson.id) ? " done" : "") +
+        '" data-ticket-index="' + i + '" title="' + escapeAttr(item.lesson.title) + '">' + (i + 1) + "</button>"
+    ).join("");
+  }
+
+  function renderTickets() {
+    currentLessonId = null;
+    document.title = "Билеты — МатАнализ";
+    window.scrollTo({ top: 0 });
+
+    const done = flat.filter((x) => completed.has(x.lesson.id)).length;
+    const proofDone = flat.filter((x) => x.lesson.proof && completed.has(x.lesson.id)).length;
+    const solvedCount = TASKS.filter((t) => solvedTasks.has(t.id)).length;
+
+    main.innerHTML =
+      '<div class="page">' +
+        '<nav class="breadcrumbs" aria-label="Хлебные крошки"><a href="#/">Курс</a><span class="sep">/</span><span>Билеты</span></nav>' +
+        '<header class="lesson-head">' +
+          '<span class="lesson-kicker">Тренажёр &middot; теория + практика</span>' +
+          '<h1 class="lesson-title">Билеты к зачёту</h1>' +
+          '<div class="lesson-meta">' +
+            "<span>" + totalLessons + " вопросов программы</span>" +
+            "<span>" + TASKS.length + " задач с автопроверкой</span>" +
+            "<span>★ — нужен ответ с доказательством</span>" +
+          "</div>" +
+        "</header>" +
+        '<p class="sandbox-intro">Каждый билет состоит из двух частей: теоретического вопроса и практической задачи по теме билета — интеграла, производной, предела или исследования функции. Сначала ответьте на теорию вслух и решите задачу, затем проверяйте себя. Акцентная рамка отмечает вопросы, где обязательно нужно знать доказательство.</p>' +
+        '<div class="stats">' +
+          '<div class="stat"><div class="stat-value">' + totalLessons + "</div><div class=\"stat-label\">вопросов</div></div>" +
+          '<div class="stat"><div class="stat-value">' + done + "</div><div class=\"stat-label\">выучено</div></div>" +
+          '<div class="stat"><div class="stat-value">' + proofDone + "<small> / " + totalProof + "</small></div><div class=\"stat-label\">с доказательством</div></div>" +
+          '<div class="stat"><div class="stat-value" data-ticket-solved>' + solvedCount + "<small> / " + TASKS.length + "</small></div><div class=\"stat-label\">задач решено</div></div>" +
+        "</div>" +
+        '<div class="ticket-map" id="ticketMap">' + ticketMapHtml() + "</div>" +
+        '<div class="ticket-actions">' +
+          '<button type="button" class="btn btn-primary" id="drawTicket">Вытянуть билет</button>' +
+          '<button type="button" class="btn btn-ghost" id="onlyProof" aria-pressed="false">Только с доказательством</button>' +
+        "</div>" +
+        '<section class="ticket-panel" id="ticketPanel" aria-live="polite" hidden>' +
+          '<div class="ticket-top">' +
+            '<span class="lesson-kicker" id="ticketKicker"></span>' +
+            '<span class="ticket-answer-hint">Сначала ответьте вслух</span>' +
+          "</div>" +
+          '<h2 class="ticket-title" id="ticketTitle"></h2>' +
+          '<div class="ticket-section-label">Теоретическая часть <span>ответ и доказательство</span></div>' +
+          '<div class="ticket-controls">' +
+            '<button type="button" class="btn btn-ghost" id="seeAnswer">Показать ответ</button>' +
+            '<button type="button" class="btn complete-btn" id="ticketGot">Отметить выученным</button>' +
+            '<a class="btn btn-ghost" id="ticketOpen" href="#/">Открыть вопрос</a>' +
+          "</div>" +
+          '<div class="ticket-answer" id="ticketAnswer"></div>' +
+          '<div class="ticket-practical">' +
+            '<div class="ticket-section-label">Практическая часть <span>задача с мгновенной проверкой</span></div>' +
+            '<div id="ticketTaskSlot"></div>' +
+          "</div>" +
+        "</section>" +
+        '<div class="home-note"><div><strong>Совет.</strong> Вопросы в акцентной рамке (★) нужно уметь рассказать с полным доказательством — именно они чаще всего встречаются в третьей части билета. ' +
+        "Практическая часть подбирается по теме вопроса: для интегрального исчисления это интегралы разных типов — замена, по частям, тригонометрические и рациональные подынтегральные функции. " +
+        "Отмечайте выученное и решайте задачи: прогресс общий с курсом и задачником.</div></div>" +
+      "</div>";
+
+    clearActiveLinks();
+    if (ticketsLink) ticketsLink.classList.add("active");
+    updateProgressUI();
+    closeMobile();
+
+    const map = document.getElementById("ticketMap");
+    map.addEventListener("click", (event) => {
+      const btn = event.target.closest("[data-ticket-index]");
+      if (!btn) return;
+      showTicket(Number(btn.dataset.ticketIndex));
+    });
+
+    document.getElementById("drawTicket").addEventListener("click", () => {
+      const onlyProof = document.getElementById("onlyProof").classList.contains("on");
+      const pool = flat.map((item, i) => i)
+        .filter((i) => !completed.has(flat[i].lesson.id) && (!onlyProof || flat[i].lesson.proof));
+      if (!pool.length) {
+        toast(onlyProof ? "Все вопросы с доказательством выучены" : "Все билеты выучены");
+        return;
+      }
+      let next = pool.length > 1 ? pool.filter((i) => i !== currentTicketIndex) : pool;
+      const pick = next[Math.floor(Math.random() * next.length)];
+      showTicket(pick);
+      const panel = document.getElementById("ticketPanel");
+      if (panel) panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+
+    const onlyBtn = document.getElementById("onlyProof");
+    onlyBtn.addEventListener("click", () => {
+      const on = onlyBtn.classList.toggle("on");
+      onlyBtn.setAttribute("aria-pressed", on ? "true" : "false");
+      document.querySelectorAll(".ticket-map-btn").forEach((btn, i) => {
+        btn.classList.toggle("hidden", on && !flat[i].lesson.proof);
+      });
+    });
+
+    document.getElementById("seeAnswer").addEventListener("click", () => {
+      const answer = document.getElementById("ticketAnswer");
+      const btn = document.getElementById("seeAnswer");
+      if (answer.firstChild) {
+        answer.replaceChildren();
+        answer.classList.remove("show");
+        btn.textContent = "Показать ответ";
+        return;
+      }
+      if (currentTicketIndex == null) return;
+      const lesson = flat[currentTicketIndex].lesson;
+      const holder = document.createElement("div");
+      holder.className = "theory";
+      holder.innerHTML = lesson.theory || "";
+      holder.querySelectorAll("details").forEach((d) => { d.open = true; });
+      answer.appendChild(holder);
+      answer.classList.add("show");
+      btn.textContent = "Скрыть ответ";
+      typesetMath(answer);
+    });
+
+    document.getElementById("ticketGot").addEventListener("click", () => {
+      if (currentTicketIndex == null) return;
+      toggleComplete(flat[currentTicketIndex].lesson.id);
+    });
+  }
+
+  function ticketTaskHtml(task) {
+    const solved = solvedTasks.has(task.id);
+    const index = TASKS.indexOf(task);
+    return (
+      '<article class="practice-card ticket-task' + (solved ? " done" : "") + '" data-task-id="' + escapeAttr(task.id) + '" data-level="' + (task.level || "medium") + '">' +
+        '<div class="task-card-top">' +
+          '<span class="task-num">ЗАДАЧА ' + String(index + 1).padStart(2, "0") + " · " + escapeHtml(task.topic) + "</span>" +
+          '<span class="task-status">' + (solved ? "Решено" : "") + "</span>" +
+        "</div>" +
+        "<h3>" + escapeHtml(task.title) + "</h3>" +
+        '<div class="practice-prompt">' + task.prompt + "</div>" +
+        '<div class="quiz-options practice-options">' + practiceOptionsHtml(task, solved) + "</div>" +
+        practiceActionsHtml() +
+        '<div class="quiz-explain practice-explain"></div>' +
+        '<div class="practice-solution"><div class="practice-solution-head">Решение</div><div class="practice-solution-body">' + task.solution + "</div></div>" +
+      "</article>"
+    );
+  }
+
+  function showTicket(index) {
+    const item = flat[index];
+    if (!item) return;
+    currentTicketIndex = index;
+    const panel = document.getElementById("ticketPanel");
+    const title = document.getElementById("ticketTitle");
+    const kicker = document.getElementById("ticketKicker");
+    const answer = document.getElementById("ticketAnswer");
+    const seeBtn = document.getElementById("seeAnswer");
+    const openLink = document.getElementById("ticketOpen");
+
+    title.textContent = (index + 1) + ". " + item.lesson.title;
+    kicker.textContent = (item.lesson.proof ? "★ Билет с доказательством" : "Билет") + " · " + item.mod.title;
+    answer.replaceChildren();
+    answer.classList.remove("show");
+    seeBtn.textContent = "Показать ответ";
+    openLink.href = "#/lesson/" + item.lesson.id;
+
+    const task = pickTicketTask(item);
+    currentTicketTaskId = task ? task.id : null;
+    const slot = document.getElementById("ticketTaskSlot");
+    if (slot) {
+      slot.innerHTML = task ? ticketTaskHtml(task) : "";
+      const card = slot.querySelector(".practice-card");
+      if (card && task) {
+        bindPracticeCard(card, task, (added) => {
+          const stat = document.querySelector("[data-ticket-solved]");
+          if (stat) {
+            const solvedCount = TASKS.filter((t) => solvedTasks.has(t.id)).length;
+            stat.innerHTML = solvedCount + "<small> / " + TASKS.length + "</small>";
+          }
+          if (added) paintTicketPanel();
+        });
+        typesetMath(slot);
+      }
+    }
+
+    panel.hidden = false;
+    paintTicketPanel();
+  }
+
+  function paintTicketPanel() {
+    if (currentTicketIndex == null) return;
+    const item = flat[currentTicketIndex];
+    const got = document.getElementById("ticketGot");
+    if (!got) return;
+    const on = completed.has(item.lesson.id);
+    got.classList.toggle("done", on);
+    got.textContent = on ? "Выучено ✓" : "Отметить выученным";
+    document.querySelectorAll(".ticket-map-btn.active").forEach((b) => b.classList.remove("active"));
+    const mapBtn = document.querySelector('.ticket-map-btn[data-ticket-index="' + currentTicketIndex + '"]');
+    if (mapBtn) mapBtn.classList.add("active");
+  }
+
+  /* ---------- tasks ---------- */
+
+  function taskCardHtml(task, index) {
+    const solved = solvedTasks.has(task.id);
+    const level = task.level || "medium";
+    return (
+      '<article class="practice-card' + (solved ? " done" : "") + '" data-task-id="' + escapeAttr(task.id) + '" data-level="' + level + '">' +
+        '<div class="task-card-top">' +
+          '<span class="task-num">ЗАДАЧА ' + String(index + 1).padStart(2, "0") + " · " + escapeHtml(task.topic) + "</span>" +
+          '<span class="task-status">' + (solved ? "Решено" : "") + "</span>" +
+        "</div>" +
+        "<h3>" + escapeHtml(task.title) + "</h3>" +
+        '<div class="practice-prompt">' + task.prompt + "</div>" +
+        '<div class="quiz-options practice-options">' + practiceOptionsHtml(task, solved) + "</div>" +
+        practiceActionsHtml() +
+        '<div class="quiz-explain practice-explain"></div>' +
+        '<div class="practice-solution"><div class="practice-solution-head">Решение</div><div class="practice-solution-body">' + task.solution + "</div></div>" +
+      "</article>"
+    );
+  }
+
+  function renderTasks() {
+    currentLessonId = null;
+    document.title = "Задачник — МатАнализ";
+    window.scrollTo({ top: 0 });
+
+    const solved = TASKS.filter((t) => solvedTasks.has(t.id)).length;
+    const pct = TASKS.length ? Math.round((solved / TASKS.length) * 100) : 0;
+    const cards = TASKS.map((task, i) => taskCardHtml(task, i)).join("");
+
+    main.innerHTML =
+      '<div class="page">' +
+        '<nav class="breadcrumbs" aria-label="Хлебные крошки"><a href="#/">Курс</a><span class="sep">/</span><span>Задачник</span></nav>' +
+        '<header class="lesson-head">' +
+          '<span class="lesson-kicker">Практика &middot; автопроверка</span>' +
+          '<h1 class="lesson-title">Задачник</h1>' +
+          '<div class="lesson-meta">' +
+            "<span>" + TASKS.length + " задач по всем темам</span>" +
+            "<span>Мгновенная проверка ответа</span>" +
+          "</div>" +
+        "</header>" +
+        '<p class="sandbox-intro">Выберите вариант ответа — система сразу проверит его и покажет разбор. Если ошиблись, можно попробовать ещё раз или открыть решение. Решённые задачи сохраняются.</p>' +
+        '<div class="stats stats-3">' +
+          '<div class="stat"><div class="stat-value">' + TASKS.length + "</div><div class=\"stat-label\">задач</div></div>" +
+          '<div class="stat"><div class="stat-value">' + solved + "</div><div class=\"stat-label\">решено</div></div>" +
+          '<div class="stat"><div class="stat-value">' + pct + "<small>%</small></div><div class=\"stat-label\">прогресс</div></div>" +
+        "</div>" +
+        '<div class="tasks-head">' +
+          '<h2 class="section-title" id="tasks-list">Все задачи</h2>' +
+          '<div class="task-filters" role="group" aria-label="Фильтр по сложности">' +
+            '<button type="button" class="task-filter active" data-level="all">Все</button>' +
+            '<button type="button" class="task-filter" data-level="easy">Лёгкие</button>' +
+            '<button type="button" class="task-filter" data-level="medium">Средние</button>' +
+          "</div>" +
+        "</div>" +
+        '<div class="practice-grid">' + cards + "</div>" +
+        '<div class="home-note"><div><strong>Как проверяется ответ.</strong> Нажмите на вариант — правильный подсветится, а пояснение покажет ход решения. ' +
+        "Задача засчитывается автоматически при верном ответе; кнопка «Показать решение» доступна в любой момент.</div></div>" +
+      "</div>";
+
+    main.querySelectorAll(".task-filter").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const level = btn.dataset.level;
+        main.querySelectorAll(".task-filter").forEach((b) => b.classList.toggle("active", b === btn));
+        main.querySelectorAll(".practice-card").forEach((card) => {
+          const show = level === "all" || card.dataset.level === level;
+          card.classList.toggle("hidden", !show);
+        });
+      });
+    });
+
+    main.querySelectorAll(".practice-card").forEach((card) => {
+      const taskId = card.dataset.taskId;
+      const task = TASKS.find((t) => t.id === taskId);
+      if (!task) return;
+      bindPracticeCard(card, task, () => {
+        const solvedCount = TASKS.filter((t) => solvedTasks.has(t.id)).length;
+        const statValues = main.querySelectorAll(".stats .stat-value");
+        if (statValues[1]) statValues[1].textContent = String(solvedCount);
+        if (statValues[2]) statValues[2].innerHTML = Math.round((solvedCount / TASKS.length) * 100) + "<small>%</small>";
+      });
+    });
+
+    clearActiveLinks();
+    if (tasksLink) tasksLink.classList.add("active");
+    updateProgressUI();
+    closeMobile();
+    typesetMath(main);
+  }
+
+  /* ---------- cheatsheet ---------- */
+
+  function renderCheatsheet() {
+    currentLessonId = null;
+    document.title = "Шпаргалка — МатАнализ";
+    window.scrollTo({ top: 0 });
+
+    main.innerHTML =
+      '<div class="page">' +
+        '<nav class="breadcrumbs" aria-label="Хлебные крошки"><a href="#/">Курс</a><span class="sep">/</span><span>Шпаргалка</span></nav>' +
+        '<header class="lesson-head">' +
+          '<span class="lesson-kicker">Быстрый повтор &middot; формулы</span>' +
+          '<h1 class="lesson-title">Шпаргалка</h1>' +
+          '<div class="lesson-meta"><span>Таблицы производных и интегралов</span><span>Разложения Маклорена</span><span>Ключевые теоремы</span></div>' +
+        "</header>" +
+
+        '<article class="theory cheat">' +
+          '<h2>Производные</h2>' +
+          '<table><tr><th>Функция</th><th>Производная</th><th>Функция</th><th>Производная</th></tr>' +
+          '<tr><td>\\(C\\)</td><td>\\(0\\)</td><td>\\(\\tg x\\)</td><td>\\(\\dfrac1{\\cos^2x}\\)</td></tr>' +
+          '<tr><td>\\(x^\\alpha\\)</td><td>\\(\\alpha x^{\\alpha-1}\\)</td><td>\\(\\ctg x\\)</td><td>\\(-\\dfrac1{\\sin^2x}\\)</td></tr>' +
+          '<tr><td>\\(a^x\\)</td><td>\\(a^x\\ln a\\)</td><td>\\(\\arcsin x\\)</td><td>\\(\\dfrac1{\\sqrt{1-x^2}}\\)</td></tr>' +
+          '<tr><td>\\(e^x\\)</td><td>\\(e^x\\)</td><td>\\(\\arccos x\\)</td><td>\\(-\\dfrac1{\\sqrt{1-x^2}}\\)</td></tr>' +
+          '<tr><td>\\(\\ln|x|\\)</td><td>\\(\\dfrac1x\\)</td><td>\\(\\arctg x\\)</td><td>\\(\\dfrac1{1+x^2}\\)</td></tr>' +
+          '<tr><td>\\(\\sin x\\)</td><td>\\(\\cos x\\)</td><td>\\(\\operatorname{arcctg}x\\)</td><td>\\(-\\dfrac1{1+x^2}\\)</td></tr>' +
+          '<tr><td>\\(\\cos x\\)</td><td>\\(-\\sin x\\)</td><td>\\(\\sh x\\)</td><td>\\(\\ch x\\)</td></tr>' +
+          '<tr><td>\\(\\log_a x\\)</td><td>\\(\\dfrac1{x\\ln a}\\)</td><td>\\(\\ch x\\)</td><td>\\(\\sh x\\)</td></tr></table>' +
+          '<div class="cheat-formula">\\[ (uv)\'=u\'v+uv\',\\qquad \\left(\\frac uv\\right)\'=\\frac{u\'v-uv\'}{v^2},\\qquad (f(g(x)))\'=f\'(g(x))g\'(x). \\]</div>' +
+          '<div class="cheat-formula">\\[ y\'_x=\\frac{\\psi\'(t)}{\\varphi\'(t)},\\qquad g\'(y_0)=\\frac1{f\'(x_0)},\\qquad (u^v)\'=u^v\\left(v\'\\ln u+v\\frac{u\'}{u}\\right). \\]</div>' +
+
+          '<h2>Интегралы</h2>' +
+          '<table><tr><th>Интеграл</th><th>Результат</th></tr>' +
+          '<tr><td>\\(\\displaystyle\\int x^\\alpha dx\\)</td><td>\\(\\dfrac{x^{\\alpha+1}}{\\alpha+1}+C,\\ \\alpha\\ne-1\\)</td></tr>' +
+          '<tr><td>\\(\\displaystyle\\int\\frac{dx}{x}\\)</td><td>\\(\\ln|x|+C\\)</td></tr>' +
+          '<tr><td>\\(\\displaystyle\\int e^xdx\\)</td><td>\\(e^x+C\\)</td></tr>' +
+          '<tr><td>\\(\\displaystyle\\int a^xdx\\)</td><td>\\(\\dfrac{a^x}{\\ln a}+C\\)</td></tr>' +
+          '<tr><td>\\(\\displaystyle\\int\\sin x\\,dx\\)</td><td>\\(-\\cos x+C\\)</td></tr>' +
+          '<tr><td>\\(\\displaystyle\\int\\cos x\\,dx\\)</td><td>\\(\\sin x+C\\)</td></tr>' +
+          '<tr><td>\\(\\displaystyle\\int\\frac{dx}{\\cos^2x}\\)</td><td>\\(\\tg x+C\\)</td></tr>' +
+          '<tr><td>\\(\\displaystyle\\int\\frac{dx}{\\sin^2x}\\)</td><td>\\(-\\ctg x+C\\)</td></tr>' +
+          '<tr><td>\\(\\displaystyle\\int\\frac{dx}{a^2+x^2}\\)</td><td>\\(\\dfrac1a\\arctg\\dfrac xa+C\\)</td></tr>' +
+          '<tr><td>\\(\\displaystyle\\int\\frac{dx}{\\sqrt{a^2-x^2}}\\)</td><td>\\(\\arcsin\\dfrac xa+C\\)</td></tr>' +
+          '<tr><td>\\(\\displaystyle\\int\\frac{dx}{x^2-a^2}\\)</td><td>\\(\\dfrac1{2a}\\ln\\left|\\dfrac{x-a}{x+a}\\right|+C\\)</td></tr>' +
+          '<tr><td>\\(\\displaystyle\\int\\frac{dx}{\\sqrt{x^2\\pm a^2}}\\)</td><td>\\(\\ln\\left|x+\\sqrt{x^2\\pm a^2}\\right|+C\\)</td></tr></table>' +
+          '<div class="cheat-formula">\\[ \\int u\\,dv=uv-\\int v\\,du,\\qquad \\int f(\\varphi(x))\\varphi\'(x)\\,dx=F(\\varphi(x))+C. \\]</div>' +
+
+          '<h2>Формулы Маклорена</h2>' +
+          '<div class="cheat-formula">\\[ e^x=1+x+\\frac{x^2}{2!}+\\dots+\\frac{x^n}{n!}+o(x^n) \\]</div>' +
+          '<div class="cheat-formula">\\[ \\sin x=x-\\frac{x^3}{3!}+\\frac{x^5}{5!}-\\dots+(-1)^n\\frac{x^{2n+1}}{(2n+1)!}+o(x^{2n+2}) \\]</div>' +
+          '<div class="cheat-formula">\\[ \\cos x=1-\\frac{x^2}{2!}+\\frac{x^4}{4!}-\\dots+(-1)^n\\frac{x^{2n}}{(2n)!}+o(x^{2n+1}) \\]</div>' +
+          '<div class="cheat-formula">\\[ \\ln(1+x)=x-\\frac{x^2}{2}+\\frac{x^3}{3}-\\dots+(-1)^{n-1}\\frac{x^n}{n}+o(x^n) \\]</div>' +
+          '<div class="cheat-formula">\\[ (1+x)^\\alpha=1+\\alpha x+\\frac{\\alpha(\\alpha-1)}{2!}x^2+\\dots+o(x^n) \\]</div>' +
+          '<div class="cheat-formula">\\[ \\frac1{1-x}=1+x+x^2+\\dots,\\qquad \\sqrt{1+x}=1+\\frac x2-\\frac{x^2}{8}+\\frac{x^3}{16}+o(x^3) \\]</div>' +
+
+          '<h2>Теоремы о среднем</h2>' +
+          '<ul>' +
+            '<li><strong>Ферма:</strong> внутренняя точка экстремума дифференцируемой функции ⇒ \\(f\'(c)=0\\).</li>' +
+            '<li><strong>Ролль:</strong> \\(f\\) непрерывна на \\([a,b]\\), дифференцируема на \\((a,b)\\), \\(f(a)=f(b)\\) ⇒ \\(\\exists c:\\ f\'(c)=0\\).</li>' +
+            '<li><strong>Коши:</strong> \\(\\dfrac{f(b)-f(a)}{g(b)-g(a)}=\\dfrac{f\'(c)}{g\'(c)}\\), \\(g\'\\ne0\\).</li>' +
+            '<li><strong>Лагранж:</strong> \\(f(b)-f(a)=f\'(c)(b-a)\\).</li>' +
+            '<li><strong>Лопиталь:</strong> при \\(0/0\\) или \\(\\infty/\\infty\\): \\(\\lim\\dfrac fg=\\lim\\dfrac{f\'}{g\'}\\), если последний предел существует.</li>' +
+            '<li><strong>Тейлор (Пеано):</strong> \\(f(x)=\\sum\\limits_{k=0}^n\\dfrac{f^{(k)}(x_0)}{k!}(x-x_0)^k+o((x-x_0)^n)\\).</li>' +
+            '<li><strong>Остаток Лагранжа:</strong> \\(R_n=\\dfrac{f^{(n+1)}(\\xi)}{(n+1)!}(x-x_0)^{n+1}\\).</li>' +
+            '<li><strong>Выпуклость:</strong> \\(f\'\'>0\\) — вниз, \\(f\'\'<0\\) — вверх; перегиб — смена знака \\(f\'\'\\).</li>' +
+          '</ul>' +
+          '<h2>Асимптоты</h2>' +
+          '<div class="cheat-formula">\\[ x=a\\ \\text{— вертикальная, если } \\lim_{x\\to a\\pm0}f(x)=\\infty; \\]</div>' +
+          '<div class="cheat-formula">\\[ y=kx+b:\\quad k=\\lim_{x\\to\\pm\\infty}\\frac{f(x)}{x},\\qquad b=\\lim_{x\\to\\pm\\infty}(f(x)-kx). \\]</div>' +
+        "</article>" +
+      "</div>";
+
+    clearActiveLinks();
+    if (cheatsheetLink) cheatsheetLink.classList.add("active");
+    updateProgressUI();
+    closeMobile();
+    typesetMath(main);
+  }
+
+  function escapeHtml(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+  function escapeAttr(s) {
+    return escapeHtml(String(s)).replace(/'/g, "&#39;");
+  }
+
+  /* ---------- routing ---------- */
+
+  function route() {
+    const hash = location.hash || "#/";
+    if (hash === "#/tickets") {
+      renderTickets();
+      return;
+    }
+    if (hash === "#/tasks") {
+      renderTasks();
+      return;
+    }
+    if (hash === "#/cheatsheet") {
+      renderCheatsheet();
+      return;
+    }
+    if (hash.indexOf("#/lesson/") === 0) {
+      const id = decodeURIComponent(hash.slice("#/lesson/".length));
+      const item = flat.find((x) => x.lesson.id === id);
+      if (item) {
+        renderLesson(item);
+        return;
+      }
+    }
+    renderHome();
+  }
+
+  /* ---------- search ---------- */
+
+  searchInput.addEventListener("input", () => {
+    filterNav(searchInput.value);
+  });
+
+  searchInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      const first = nav.querySelector(".nav-lesson:not(.hidden)");
+      if (first) {
+        location.hash = first.getAttribute("href");
+        closeMobile();
+        searchInput.blur();
+      }
+    }
+    if (event.key === "Escape") {
+      searchInput.value = "";
+      filterNav("");
+      searchInput.blur();
+    }
+  });
+
+  /* ---------- reset ---------- */
+
+  resetBtn.addEventListener("click", () => {
+    if (!completed.size && !solvedTasks.size) {
+      toast("Прогресс и так пуст");
+      return;
+    }
+    if (!window.confirm("Сбросить прогресс подготовки и решённые задачи?")) return;
+    completed = new Set();
+    solvedTasks = new Set();
+    saveProgress();
+    saveSolved();
+    try {
+      localStorage.removeItem(STORAGE_LAST);
+    } catch (e) { /* ignore */ }
+    currentTicketIndex = null;
+    route();
+    toast("Прогресс сброшен");
+  });
+
+  /* ---------- keyboard ---------- */
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeMobile();
+    if (event.key === "/" && document.activeElement !== searchInput) {
+      const tag = (document.activeElement && document.activeElement.tagName) || "";
+      if (tag !== "INPUT" && tag !== "TEXTAREA") {
+        event.preventDefault();
+        searchInput.focus();
+      }
+    }
+  });
+
+  window.addEventListener("hashchange", route);
+
+  /* ---------- boot ---------- */
+
+  buildSidebar();
+  updateProgressUI();
+  route();
+})();
