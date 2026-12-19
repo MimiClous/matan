@@ -20,7 +20,8 @@
   });
 
   const totalLessons = flat.length;
-  const totalProof = flat.filter((x) => x.lesson.proof).length;
+  const theoremItems = flat.filter((x) => x.lesson.proof);
+  const totalProof = theoremItems.length;
 
   function loadSet(key) {
     try {
@@ -44,7 +45,6 @@
   const openModules = new Set();
   let currentLessonId = null;
   let currentTicketIndex = null;
-  let currentTicketTaskId = null;
 
   const main = document.getElementById("main");
   const nav = document.getElementById("courseNav");
@@ -556,14 +556,9 @@
 
   /* ---------- practice helpers ---------- */
 
-  const MODULE_TASK_TOPICS = {
-    derivatives: ["Производная", "Неявная функция", "Параметрическая функция"],
-    differential: ["Дифференциал", "Производная"],
-    "mean-theorems": ["Лопиталь", "Тейлор"],
-    "function-study": ["Исследование функций", "Асимптоты"],
-    taylor: ["Тейлор"],
-    integrals: ["Интегралы"]
-  };
+  const DERIVATIVE_TOPICS = ["Производная", "Неявная функция", "Параметрическая функция"];
+  const INTEGRAL_TOPICS = ["Интегралы"];
+  const ANALYSIS_TOPICS = ["Исследование функций", "Асимптоты", "Лопиталь", "Тейлор"];
 
   const taskViews = new Map();
 
@@ -605,21 +600,11 @@
     return view;
   }
 
-  function tasksForModule(modId) {
-    const topics = MODULE_TASK_TOPICS[modId] || [];
-    const matched = TASKS.filter((t) => topics.indexOf(t.topic) !== -1);
-    return matched.length ? matched : TASKS;
-  }
-
-  function pickTicketTask(item) {
-    let pool = tasksForModule(item.mod.id);
+  function pickTaskByTopics(topics, excludeIds) {
+    let pool = TASKS.filter((t) => topics.indexOf(t.topic) !== -1 && !excludeIds.has(t.id));
     const unsolved = pool.filter((t) => !solvedTasks.has(t.id));
     if (unsolved.length) pool = unsolved;
-    if (pool.length > 1 && currentTicketTaskId) {
-      const other = pool.filter((t) => t.id !== currentTicketTaskId);
-      if (other.length) pool = other;
-    }
-    return pool[Math.floor(Math.random() * pool.length)];
+    return pool.length ? pool[Math.floor(Math.random() * pool.length)] : null;
   }
 
   function practiceOptionsHtml(task, solved) {
@@ -704,11 +689,10 @@
   /* ---------- tickets ---------- */
 
   function ticketMapHtml() {
-    return flat.map((item, i) =>
+    return theoremItems.map((item, i) =>
       '<button type="button" class="ticket-map-btn' +
-        (item.lesson.proof ? " proof" : "") +
         (completed.has(item.lesson.id) ? " done" : "") +
-        '" data-ticket-index="' + i + '" title="' + escapeAttr(item.lesson.title) + '">' + (i + 1) + "</button>"
+        '" data-ticket-index="' + item.index + '" title="' + escapeAttr(item.lesson.title) + '">' + (i + 1) + "</button>"
     ).join("");
   }
 
@@ -717,55 +701,52 @@
     document.title = "Билеты — МатАнализ";
     window.scrollTo({ top: 0 });
 
-    const done = flat.filter((x) => completed.has(x.lesson.id)).length;
-    const proofDone = flat.filter((x) => x.lesson.proof && completed.has(x.lesson.id)).length;
+    const proofDone = theoremItems.filter((x) => completed.has(x.lesson.id)).length;
     const solvedCount = TASKS.filter((t) => solvedTasks.has(t.id)).length;
 
     main.innerHTML =
       '<div class="page">' +
         '<nav class="breadcrumbs" aria-label="Хлебные крошки"><a href="#/">Курс</a><span class="sep">/</span><span>Билеты</span></nav>' +
         '<header class="lesson-head">' +
-          '<span class="lesson-kicker">Тренажёр &middot; теория + практика</span>' +
+          '<span class="lesson-kicker">Тренажёр &middot; билет из трёх частей</span>' +
           '<h1 class="lesson-title">Билеты к зачёту</h1>' +
           '<div class="lesson-meta">' +
-            "<span>" + totalLessons + " вопросов программы</span>" +
+            "<span>" + totalProof + " теорем с доказательством</span>" +
+            "<span>3 части в билете</span>" +
             "<span>" + TASKS.length + " задач с автопроверкой</span>" +
-            "<span>★ — нужен ответ с доказательством</span>" +
           "</div>" +
         "</header>" +
-        '<p class="sandbox-intro">Каждый билет состоит из двух частей: теоретического вопроса и практической задачи по теме билета — интеграла, производной, предела или исследования функции. Сначала ответьте на теорию вслух и решите задачу, затем проверяйте себя. Акцентная рамка отмечает вопросы, где обязательно нужно знать доказательство.</p>' +
-        '<div class="stats">' +
-          '<div class="stat"><div class="stat-value">' + totalLessons + "</div><div class=\"stat-label\">вопросов</div></div>" +
-          '<div class="stat"><div class="stat-value">' + done + "</div><div class=\"stat-label\">выучено</div></div>" +
-          '<div class="stat"><div class="stat-value">' + proofDone + "<small> / " + totalProof + "</small></div><div class=\"stat-label\">с доказательством</div></div>" +
+        '<p class="sandbox-intro">Билет устроен как на зачёте. Часть 1: задания 1.1–1.2 на производную и 2.1–2.2 на интегралы. Часть 2: аналитическое задание — исследование функции, предел или формула Тейлора — и ещё два интеграла. Часть 3: теорема, которую нужно сформулировать и доказать. Задачи проверяются сразу, доказательство раскрывается кнопкой.</p>' +
+        '<div class="stats stats-3">' +
+          '<div class="stat"><div class="stat-value">' + totalProof + "</div><div class=\"stat-label\">теорем в части 3</div></div>" +
+          '<div class="stat"><div class="stat-value" data-ticket-proof>' + proofDone + "<small> / " + totalProof + "</small></div><div class=\"stat-label\">выучено с доказательством</div></div>" +
           '<div class="stat"><div class="stat-value" data-ticket-solved>' + solvedCount + "<small> / " + TASKS.length + "</small></div><div class=\"stat-label\">задач решено</div></div>" +
         "</div>" +
+        '<div class="ticket-section-label ticket-map-label">Часть 3. Выберите теорему <span>или вытяните случайный билет</span></div>' +
         '<div class="ticket-map" id="ticketMap">' + ticketMapHtml() + "</div>" +
         '<div class="ticket-actions">' +
           '<button type="button" class="btn btn-primary" id="drawTicket">Вытянуть билет</button>' +
-          '<button type="button" class="btn btn-ghost" id="onlyProof" aria-pressed="false">Только с доказательством</button>' +
         "</div>" +
         '<section class="ticket-panel" id="ticketPanel" aria-live="polite" hidden>' +
           '<div class="ticket-top">' +
             '<span class="lesson-kicker" id="ticketKicker"></span>' +
-            '<span class="ticket-answer-hint">Сначала ответьте вслух</span>' +
+            '<span class="ticket-answer-hint">Сначала решите и ответьте вслух</span>' +
           "</div>" +
+          '<div class="ticket-section-label">Часть 1. Производная и интеграл <span>задания 1.1–1.2 и 2.1–2.2</span></div>' +
+          '<div class="ticket-part" id="ticketPart1"></div>' +
+          '<div class="ticket-section-label">Часть 2. Аналитическое задание и интегралы <span>исследование, предел или Тейлор + 2 интеграла</span></div>' +
+          '<div class="ticket-part" id="ticketPart2"></div>' +
+          '<div class="ticket-section-label">Часть 3. Теорема с доказательством <span>сформулируйте и докажите</span></div>' +
           '<h2 class="ticket-title" id="ticketTitle"></h2>' +
-          '<div class="ticket-section-label">Теоретическая часть <span>ответ и доказательство</span></div>' +
           '<div class="ticket-controls">' +
-            '<button type="button" class="btn btn-ghost" id="seeAnswer">Показать ответ</button>' +
+            '<button type="button" class="btn btn-ghost" id="seeAnswer">Показать доказательство</button>' +
             '<button type="button" class="btn complete-btn" id="ticketGot">Отметить выученным</button>' +
             '<a class="btn btn-ghost" id="ticketOpen" href="#/">Открыть вопрос</a>' +
           "</div>" +
           '<div class="ticket-answer" id="ticketAnswer"></div>' +
-          '<div class="ticket-practical">' +
-            '<div class="ticket-section-label">Практическая часть <span>задача с мгновенной проверкой</span></div>' +
-            '<div id="ticketTaskSlot"></div>' +
-          "</div>" +
         "</section>" +
-        '<div class="home-note"><div><strong>Совет.</strong> Вопросы в акцентной рамке (★) нужно уметь рассказать с полным доказательством — именно они чаще всего встречаются в третьей части билета. ' +
-        "Практическая часть подбирается по теме вопроса: для интегрального исчисления это интегралы разных типов — замена, по частям, тригонометрические и рациональные подынтегральные функции. " +
-        "Отмечайте выученное и решайте задачи: прогресс общий с курсом и задачником.</div></div>" +
+        '<div class="home-note"><div><strong>Совет.</strong> Сначала решайте задания частей 1 и 2, затем формулируйте и доказывайте теорему из части 3. ' +
+        "Все задачи и теоремы берутся из общего прогресса курса и задачника, поэтому прогресс сохраняется между разделами.</div></div>" +
       "</div>";
 
     clearActiveLinks();
@@ -781,11 +762,9 @@
     });
 
     document.getElementById("drawTicket").addEventListener("click", () => {
-      const onlyProof = document.getElementById("onlyProof").classList.contains("on");
-      const pool = flat.map((item, i) => i)
-        .filter((i) => !completed.has(flat[i].lesson.id) && (!onlyProof || flat[i].lesson.proof));
+      const pool = theoremItems.map((item) => item.index).filter((i) => !completed.has(flat[i].lesson.id));
       if (!pool.length) {
-        toast(onlyProof ? "Все вопросы с доказательством выучены" : "Все билеты выучены");
+        toast("Все теоремы выучены");
         return;
       }
       let next = pool.length > 1 ? pool.filter((i) => i !== currentTicketIndex) : pool;
@@ -795,22 +774,13 @@
       if (panel) panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
     });
 
-    const onlyBtn = document.getElementById("onlyProof");
-    onlyBtn.addEventListener("click", () => {
-      const on = onlyBtn.classList.toggle("on");
-      onlyBtn.setAttribute("aria-pressed", on ? "true" : "false");
-      document.querySelectorAll(".ticket-map-btn").forEach((btn, i) => {
-        btn.classList.toggle("hidden", on && !flat[i].lesson.proof);
-      });
-    });
-
     document.getElementById("seeAnswer").addEventListener("click", () => {
       const answer = document.getElementById("ticketAnswer");
       const btn = document.getElementById("seeAnswer");
       if (answer.firstChild) {
         answer.replaceChildren();
         answer.classList.remove("show");
-        btn.textContent = "Показать ответ";
+        btn.textContent = "Показать доказательство";
         return;
       }
       if (currentTicketIndex == null) return;
@@ -821,7 +791,7 @@
       holder.querySelectorAll("details").forEach((d) => { d.open = true; });
       answer.appendChild(holder);
       answer.classList.add("show");
-      btn.textContent = "Скрыть ответ";
+      btn.textContent = "Скрыть доказательство";
       typesetMath(answer);
     });
 
@@ -831,13 +801,14 @@
     });
   }
 
-  function ticketTaskHtml(task) {
+  function ticketTaskHtml(task, label) {
     const solved = solvedTasks.has(task.id);
     const index = TASKS.indexOf(task);
+    const caption = label || "ЗАДАЧА " + String(index + 1).padStart(2, "0") + " · " + task.topic;
     return (
       '<article class="practice-card ticket-task' + (solved ? " done" : "") + '" data-task-id="' + escapeAttr(task.id) + '" data-level="' + (task.level || "medium") + '">' +
         '<div class="task-card-top">' +
-          '<span class="task-num">ЗАДАЧА ' + String(index + 1).padStart(2, "0") + " · " + escapeHtml(task.topic) + "</span>" +
+          '<span class="task-num">' + escapeHtml(caption) + "</span>" +
           '<span class="task-status">' + (solved ? "Решено" : "") + "</span>" +
         "</div>" +
         "<h3>" + escapeHtml(task.title) + "</h3>" +
@@ -850,9 +821,31 @@
     );
   }
 
+  function refreshTicketStats() {
+    const stat = document.querySelector("[data-ticket-solved]");
+    if (!stat) return;
+    const solvedCount = TASKS.filter((t) => solvedTasks.has(t.id)).length;
+    stat.innerHTML = solvedCount + "<small> / " + TASKS.length + "</small>";
+  }
+
+  function fillTicketPart(slotId, entries) {
+    const slot = document.getElementById(slotId);
+    if (!slot) return;
+    slot.innerHTML = entries.filter((e) => e.task).map((e) => ticketTaskHtml(e.task, e.label)).join("");
+    slot.querySelectorAll(".practice-card").forEach((card) => {
+      const task = TASKS.find((t) => t.id === card.dataset.taskId);
+      if (!task) return;
+      bindPracticeCard(card, task, (added) => {
+        refreshTicketStats();
+        if (added) paintTicketPanel();
+      });
+    });
+    typesetMath(slot);
+  }
+
   function showTicket(index) {
     const item = flat[index];
-    if (!item) return;
+    if (!item || !item.lesson.proof) return;
     currentTicketIndex = index;
     const panel = document.getElementById("ticketPanel");
     const title = document.getElementById("ticketTitle");
@@ -860,32 +853,32 @@
     const answer = document.getElementById("ticketAnswer");
     const seeBtn = document.getElementById("seeAnswer");
     const openLink = document.getElementById("ticketOpen");
+    const theoremNumber = theoremItems.findIndex((x) => x.index === index) + 1;
 
-    title.textContent = (index + 1) + ". " + item.lesson.title;
-    kicker.textContent = (item.lesson.proof ? "★ Билет с доказательством" : "Билет") + " · " + item.mod.title;
+    title.textContent = "Теорема " + theoremNumber + ". " + item.lesson.title;
+    kicker.textContent = "Билет · " + item.mod.title + " · часть 3";
     answer.replaceChildren();
     answer.classList.remove("show");
-    seeBtn.textContent = "Показать ответ";
+    seeBtn.textContent = "Показать доказательство";
     openLink.href = "#/lesson/" + item.lesson.id;
 
-    const task = pickTicketTask(item);
-    currentTicketTaskId = task ? task.id : null;
-    const slot = document.getElementById("ticketTaskSlot");
-    if (slot) {
-      slot.innerHTML = task ? ticketTaskHtml(task) : "";
-      const card = slot.querySelector(".practice-card");
-      if (card && task) {
-        bindPracticeCard(card, task, (added) => {
-          const stat = document.querySelector("[data-ticket-solved]");
-          if (stat) {
-            const solvedCount = TASKS.filter((t) => solvedTasks.has(t.id)).length;
-            stat.innerHTML = solvedCount + "<small> / " + TASKS.length + "</small>";
-          }
-          if (added) paintTicketPanel();
-        });
-        typesetMath(slot);
-      }
-    }
+    const used = new Set();
+    const take = (topics) => {
+      const task = pickTaskByTopics(topics, used);
+      if (task) used.add(task.id);
+      return task;
+    };
+    fillTicketPart("ticketPart1", [
+      { task: take(DERIVATIVE_TOPICS), label: "1.1 · Производная" },
+      { task: take(DERIVATIVE_TOPICS), label: "1.2 · Производная" },
+      { task: take(INTEGRAL_TOPICS), label: "2.1 · Интеграл" },
+      { task: take(INTEGRAL_TOPICS), label: "2.2 · Интеграл" }
+    ]);
+    fillTicketPart("ticketPart2", [
+      { task: take(ANALYSIS_TOPICS), label: "1 · Аналитическое задание" },
+      { task: take(INTEGRAL_TOPICS), label: "2А · Интеграл" },
+      { task: take(INTEGRAL_TOPICS), label: "2Б · Интеграл" }
+    ]);
 
     panel.hidden = false;
     paintTicketPanel();
@@ -899,9 +892,17 @@
     const on = completed.has(item.lesson.id);
     got.classList.toggle("done", on);
     got.textContent = on ? "Выучено ✓" : "Отметить выученным";
+    const proofStat = document.querySelector("[data-ticket-proof]");
+    if (proofStat) {
+      const proofDone = theoremItems.filter((x) => completed.has(x.lesson.id)).length;
+      proofStat.innerHTML = proofDone + "<small> / " + totalProof + "</small>";
+    }
     document.querySelectorAll(".ticket-map-btn.active").forEach((b) => b.classList.remove("active"));
     const mapBtn = document.querySelector('.ticket-map-btn[data-ticket-index="' + currentTicketIndex + '"]');
-    if (mapBtn) mapBtn.classList.add("active");
+    if (mapBtn) {
+      mapBtn.classList.add("active");
+      mapBtn.classList.toggle("done", on);
+    }
   }
 
   /* ---------- tasks ---------- */

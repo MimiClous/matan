@@ -3111,11 +3111,13 @@ button, input, textarea { font-family: inherit; }
   font-weight: 400;
   letter-spacing: 0.05em;
 }
-.ticket-practical {
-  margin-top: 26px;
-  padding-top: 22px;
-  border-top: 2px dashed var(--border);
+.ticket-map-label { margin-top: 28px; }
+.ticket-part {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
+.ticket-part + .ticket-section-label { margin-top: 30px; }
 .ticket-task {
   background: #0a0a0a;
   border-color: var(--border);
