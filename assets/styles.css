@@ -3395,6 +3395,47 @@ button, input, textarea { font-family: inherit; }
   text-align: center;
 }
 
+.study-formula-bar { margin: 0 0 20px; }
+.study-formulas-on .study-formulas-filter { display: inline-flex; }
+.study-formula .formula-body { position: relative; }
+.study-formula .formula-act {
+  display: none;
+  align-items: center;
+  gap: 2px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-soft);
+}
+.study-formulas-on .study-formula .formula-act { display: flex; }
+.study-formula .formula-inner { transition: opacity 0.12s ease; }
+.study-formulas-on .study-formula:not(.revealed) .formula-inner {
+  opacity: 0;
+  visibility: hidden;
+}
+.study-formula .formula-mask { display: none; }
+.study-formulas-on .study-formula:not(.revealed) .formula-mask {
+  position: absolute;
+  inset: 4px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px dashed var(--accent);
+  background: #0d0d0d;
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 18px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.study-formula.revealed { background: var(--accent-soft); }
+.study-formula.known { border-left-color: var(--accent); }
+.study-formula.known .formula-mask { color: var(--accent); }
+.study-formula.revealed .formula-reveal { display: none; }
+.study-formula:not(.revealed) .formula-know { display: none; }
+.study-formula.known .formula-know { display: none; }
+.study-formula:not(.revealed):not(.known) .formula-again { display: none; }
+
 /* ---------- Matan responsive ---------- */
 
 @media (max-width: 1000px) {

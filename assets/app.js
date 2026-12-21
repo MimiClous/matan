@@ -1191,6 +1191,109 @@
     });
   }
 
+  function formulaStudyHtml(key, tex) {
+    return (
+      '<div class="cheat-formula study-formula" data-formula-key="formula:' + escapeAttr(key) + '">' +
+        '<div class="formula-body">' +
+          '<div class="formula-inner">' + tex + "</div>" +
+          '<span class="study-mask formula-mask" aria-hidden="true">?</span>' +
+        "</div>" +
+        '<div class="formula-act">' +
+          '<button type="button" class="study-btn formula-reveal">Показать</button>' +
+          '<button type="button" class="study-btn formula-know">Знаю</button>' +
+          '<button type="button" class="study-btn formula-again">Повторить</button>' +
+        "</div>" +
+      "</div>"
+    );
+  }
+
+  function updateFormulaStudyUI() {
+    const sheet = document.getElementById("cheatSheet");
+    if (!sheet) return;
+    const on = sheet.classList.contains("study-formulas-on");
+    const filterSel = sheet.querySelector(".study-formulas-filter");
+    const filter = on && filterSel ? filterSel.value : "all";
+    const blocks = Array.from(sheet.querySelectorAll(".study-formula"));
+    let knownCount = 0;
+    let visibleCount = 0;
+
+    blocks.forEach((block) => {
+      const known = knownTableRows.has(block.dataset.formulaKey);
+      block.classList.toggle("known", known);
+      const mask = block.querySelector(".formula-mask");
+      if (mask) mask.textContent = known ? "✓" : "?";
+      if (known) knownCount++;
+
+      let visible = true;
+      if (on && filter === "unknown") visible = !known;
+      if (on && filter === "known") visible = known;
+      block.hidden = !visible;
+      if (visible) visibleCount++;
+      if (!visible || !on) block.classList.remove("revealed");
+    });
+
+    const count = sheet.querySelector("[data-formula-count]");
+    if (count) count.textContent = String(knownCount);
+    const total = sheet.querySelector("[data-formula-total]");
+    if (total) total.textContent = "/ " + blocks.length;
+    const fill = sheet.querySelector("[data-formula-fill]");
+    if (fill) fill.style.width = (blocks.length ? knownCount / blocks.length * 100 : 0) + "%";
+    const toggle = sheet.querySelector(".study-formulas-toggle");
+    if (toggle) {
+      toggle.textContent = on ? "Обычный вид" : "Учить формулы";
+      toggle.setAttribute("aria-pressed", on ? "true" : "false");
+    }
+    const empty = sheet.querySelector("[data-formula-empty]");
+    if (empty) empty.hidden = !(on && visibleCount === 0);
+  }
+
+  function bindFormulaStudy() {
+    const sheet = document.getElementById("cheatSheet");
+    if (!sheet) return;
+    const toggle = sheet.querySelector(".study-formulas-toggle");
+    const filterSel = sheet.querySelector(".study-formulas-filter");
+
+    if (toggle) {
+      toggle.addEventListener("click", () => {
+        const on = sheet.classList.toggle("study-formulas-on");
+        if (!on && filterSel) filterSel.value = "all";
+        updateFormulaStudyUI();
+      });
+    }
+
+    if (filterSel) {
+      filterSel.addEventListener("change", () => updateFormulaStudyUI());
+    }
+
+    sheet.addEventListener("click", (event) => {
+      const block = event.target.closest(".study-formula");
+      if (!block || !sheet.classList.contains("study-formulas-on")) return;
+      const btn = event.target.closest("button");
+      if (btn) {
+        const key = block.dataset.formulaKey;
+        if (btn.classList.contains("formula-reveal")) {
+          block.classList.add("revealed");
+        } else if (btn.classList.contains("formula-know")) {
+          knownTableRows.add(key);
+          saveTableProgress();
+          block.classList.remove("revealed");
+          updateFormulaStudyUI();
+        } else if (btn.classList.contains("formula-again")) {
+          knownTableRows.delete(key);
+          saveTableProgress();
+          block.classList.remove("known", "revealed");
+          updateFormulaStudyUI();
+        }
+        return;
+      }
+      if (event.target.closest(".formula-body")) {
+        block.classList.toggle("revealed");
+      }
+    });
+
+    updateFormulaStudyUI();
+  }
+
   function renderCheatsheet() {
     currentLessonId = null;
     document.title = "Шпаргалка — МатАнализ";
@@ -1205,24 +1308,39 @@
           '<div class="lesson-meta"><span>Таблицы производных и интегралов</span><span>Разложения Маклорена</span><span>Ключевые теоремы</span></div>' +
         "</header>" +
 
-        '<article class="theory cheat">' +
-          '<p class="study-hint">Таблицы можно учить прямо здесь: нажмите «Учить таблицу» — ответы скроются, отмечайте «Знаю» и перемешивайте строки. Прогресс сохраняется.</p>' +
+        '<article class="theory cheat" id="cheatSheet">' +
+          '<p class="study-hint">Таблицы и формулы можно учить прямо здесь: нажмите «Учить таблицу» или «Учить формулы» — ответы скроются, отмечайте «Знаю» и перемешивайте строки. Прогресс сохраняется.</p>' +
+          '<div class="study-bar study-formula-bar">' +
+            '<div class="study-bar-main">' +
+              '<div class="study-progress-text"><span>Формулы</span> <strong data-formula-count>0</strong> <span data-formula-total>/ 0</span></div>' +
+              '<div class="study-progress"><span data-formula-fill></span></div>' +
+            "</div>" +
+            '<div class="study-controls">' +
+              '<button type="button" class="btn btn-primary study-formulas-toggle" aria-pressed="false">Учить формулы</button>' +
+              '<select class="study-filter study-formulas-filter" aria-label="Какие формулы показывать">' +
+                '<option value="all">Все формулы</option>' +
+                '<option value="unknown">Только невыученные</option>' +
+                '<option value="known">Только выученные</option>' +
+              "</select>" +
+            "</div>" +
+          "</div>" +
+          '<div class="study-empty" data-formula-empty hidden>В этой выборке нет формул — переключите фильтр.</div>' +
           '<h2>Производные</h2>' +
           studyTableHtml("derivatives") +
-          '<div class="cheat-formula">\\[ (uv)\'=u\'v+uv\',\\qquad \\left(\\frac uv\\right)\'=\\frac{u\'v-uv\'}{v^2},\\qquad (f(g(x)))\'=f\'(g(x))g\'(x). \\]</div>' +
-          '<div class="cheat-formula">\\[ y\'_x=\\frac{\\psi\'(t)}{\\varphi\'(t)},\\qquad g\'(y_0)=\\frac1{f\'(x_0)},\\qquad (u^v)\'=u^v\\left(v\'\\ln u+v\\frac{u\'}{u}\\right). \\]</div>' +
+          formulaStudyHtml("deriv-product-quotient-chain", "\\[ (uv)'=u'v+uv',\\qquad \\left(\\frac uv\\right)'=\\frac{u'v-uv'}{v^2},\\qquad (f(g(x)))'=f'(g(x))g'(x). \\]") +
+          formulaStudyHtml("deriv-param-inverse-power", "\\[ y'_x=\\frac{\\psi'(t)}{\\varphi'(t)},\\qquad g'(y_0)=\\frac1{f'(x_0)},\\qquad (u^v)'=u^v\\left(v'\\ln u+v\\frac{u'}{u}\\right). \\]") +
 
           '<h2>Интегралы</h2>' +
           studyTableHtml("integrals") +
-          '<div class="cheat-formula">\\[ \\int u\\,dv=uv-\\int v\\,du,\\qquad \\int f(\\varphi(x))\\varphi\'(x)\\,dx=F(\\varphi(x))+C. \\]</div>' +
+          formulaStudyHtml("integral-parts-substitution", "\\[ \\int u\\,dv=uv-\\int v\\,du,\\qquad \\int f(\\varphi(x))\\varphi'(x)\\,dx=F(\\varphi(x))+C. \\]") +
 
           '<h2>Формулы Маклорена</h2>' +
-          '<div class="cheat-formula">\\[ e^x=1+x+\\frac{x^2}{2!}+\\dots+\\frac{x^n}{n!}+o(x^n) \\]</div>' +
-          '<div class="cheat-formula">\\[ \\sin x=x-\\frac{x^3}{3!}+\\frac{x^5}{5!}-\\dots+(-1)^n\\frac{x^{2n+1}}{(2n+1)!}+o(x^{2n+2}) \\]</div>' +
-          '<div class="cheat-formula">\\[ \\cos x=1-\\frac{x^2}{2!}+\\frac{x^4}{4!}-\\dots+(-1)^n\\frac{x^{2n}}{(2n)!}+o(x^{2n+1}) \\]</div>' +
-          '<div class="cheat-formula">\\[ \\ln(1+x)=x-\\frac{x^2}{2}+\\frac{x^3}{3}-\\dots+(-1)^{n-1}\\frac{x^n}{n}+o(x^n) \\]</div>' +
-          '<div class="cheat-formula">\\[ (1+x)^\\alpha=1+\\alpha x+\\frac{\\alpha(\\alpha-1)}{2!}x^2+\\dots+o(x^n) \\]</div>' +
-          '<div class="cheat-formula">\\[ \\frac1{1-x}=1+x+x^2+\\dots,\\qquad \\sqrt{1+x}=1+\\frac x2-\\frac{x^2}{8}+\\frac{x^3}{16}+o(x^3) \\]</div>' +
+          formulaStudyHtml("maclaurin-exp", "\\[ e^x=1+x+\\frac{x^2}{2!}+\\dots+\\frac{x^n}{n!}+o(x^n) \\]") +
+          formulaStudyHtml("maclaurin-sin", "\\[ \\sin x=x-\\frac{x^3}{3!}+\\frac{x^5}{5!}-\\dots+(-1)^n\\frac{x^{2n+1}}{(2n+1)!}+o(x^{2n+2}) \\]") +
+          formulaStudyHtml("maclaurin-cos", "\\[ \\cos x=1-\\frac{x^2}{2!}+\\frac{x^4}{4!}-\\dots+(-1)^n\\frac{x^{2n}}{(2n)!}+o(x^{2n+1}) \\]") +
+          formulaStudyHtml("maclaurin-ln", "\\[ \\ln(1+x)=x-\\frac{x^2}{2}+\\frac{x^3}{3}-\\dots+(-1)^{n-1}\\frac{x^n}{n}+o(x^n) \\]") +
+          formulaStudyHtml("maclaurin-binomial", "\\[ (1+x)^\\alpha=1+\\alpha x+\\frac{\\alpha(\\alpha-1)}{2!}x^2+\\dots+o(x^n) \\]") +
+          formulaStudyHtml("maclaurin-geometric-sqrt", "\\[ \\frac1{1-x}=1+x+x^2+\\dots,\\qquad \\sqrt{1+x}=1+\\frac x2-\\frac{x^2}{8}+\\frac{x^3}{16}+o(x^3) \\]") +
 
           '<h2>Теоремы о среднем</h2>' +
           '<ul>' +
@@ -1234,10 +1352,10 @@
             '<li><strong>Тейлор (Пеано):</strong> \\(f(x)=\\sum\\limits_{k=0}^n\\dfrac{f^{(k)}(x_0)}{k!}(x-x_0)^k+o((x-x_0)^n)\\).</li>' +
             '<li><strong>Остаток Лагранжа:</strong> \\(R_n=\\dfrac{f^{(n+1)}(\\xi)}{(n+1)!}(x-x_0)^{n+1}\\).</li>' +
             '<li><strong>Выпуклость:</strong> \\(f\'\'>0\\) — вниз, \\(f\'\'<0\\) — вверх; перегиб — смена знака \\(f\'\'\\).</li>' +
-          '</ul>' +
+          "</ul>" +
           '<h2>Асимптоты</h2>' +
-          '<div class="cheat-formula">\\[ x=a\\ \\text{— вертикальная, если } \\lim_{x\\to a\\pm0}f(x)=\\infty; \\]</div>' +
-          '<div class="cheat-formula">\\[ y=kx+b:\\quad k=\\lim_{x\\to\\pm\\infty}\\frac{f(x)}{x},\\qquad b=\\lim_{x\\to\\pm\\infty}(f(x)-kx). \\]</div>' +
+          formulaStudyHtml("asymptote-vertical", "\\[ x=a\\ \\text{— вертикальная, если } \\lim_{x\\to a\\pm0}f(x)=\\infty; \\]") +
+          formulaStudyHtml("asymptote-oblique", "\\[ y=kx+b:\\quad k=\\lim_{x\\to\\pm\\infty}\\frac{f(x)}{x},\\qquad b=\\lim_{x\\to\\pm\\infty}(f(x)-kx). \\]") +
         "</article>" +
       "</div>";
 
@@ -1246,6 +1364,7 @@
     updateProgressUI();
     closeMobile();
     bindStudyTables();
+    bindFormulaStudy();
     typesetMath(main);
   }
 
