@@ -7,6 +7,7 @@
 
   const STORAGE_PROGRESS = "matan.progress.v1";
   const STORAGE_SOLVED = "matan.solved.v1";
+  const STORAGE_TABLES = "matan.tables.v1";
   const STORAGE_LAST = "matan.last.v1";
 
   const COURSE = window.MATAN_COURSE || [];
@@ -22,6 +23,47 @@
   const totalLessons = flat.length;
   const theoremItems = flat.filter((x) => x.lesson.proof);
   const totalProof = theoremItems.length;
+
+  const STUDY_TABLES = {
+    derivatives: {
+      headers: ["Функция", "Производная"],
+      rows: [
+        { id: "const", q: "C", a: "0" },
+        { id: "power", q: String.raw`x^\alpha`, a: String.raw`\alpha x^{\alpha-1}` },
+        { id: "exp-a", q: String.raw`a^x`, a: String.raw`a^x\ln a` },
+        { id: "exp-e", q: String.raw`e^x`, a: String.raw`e^x` },
+        { id: "ln", q: String.raw`\ln|x|`, a: String.raw`\dfrac1x` },
+        { id: "sin", q: String.raw`\sin x`, a: String.raw`\cos x` },
+        { id: "cos", q: String.raw`\cos x`, a: String.raw`-\sin x` },
+        { id: "log-a", q: String.raw`\log_a x`, a: String.raw`\dfrac1{x\ln a}` },
+        { id: "tg", q: String.raw`\tg x`, a: String.raw`\dfrac1{\cos^2x}` },
+        { id: "ctg", q: String.raw`\ctg x`, a: String.raw`-\dfrac1{\sin^2x}` },
+        { id: "arcsin", q: String.raw`\arcsin x`, a: String.raw`\dfrac1{\sqrt{1-x^2}}` },
+        { id: "arccos", q: String.raw`\arccos x`, a: String.raw`-\dfrac1{\sqrt{1-x^2}}` },
+        { id: "arctg", q: String.raw`\arctg x`, a: String.raw`\dfrac1{1+x^2}` },
+        { id: "arcctg", q: String.raw`\operatorname{arcctg}x`, a: String.raw`-\dfrac1{1+x^2}` },
+        { id: "sh", q: String.raw`\sh x`, a: String.raw`\ch x` },
+        { id: "ch", q: String.raw`\ch x`, a: String.raw`\sh x` }
+      ]
+    },
+    integrals: {
+      headers: ["Интеграл", "Результат"],
+      rows: [
+        { id: "power", q: String.raw`\displaystyle\int x^\alpha dx`, a: String.raw`\dfrac{x^{\alpha+1}}{\alpha+1}+C,\ \alpha\ne-1` },
+        { id: "inv-x", q: String.raw`\displaystyle\int\frac{dx}{x}`, a: String.raw`\ln|x|+C` },
+        { id: "exp-e", q: String.raw`\displaystyle\int e^xdx`, a: String.raw`e^x+C` },
+        { id: "exp-a", q: String.raw`\displaystyle\int a^xdx`, a: String.raw`\dfrac{a^x}{\ln a}+C` },
+        { id: "sin", q: String.raw`\displaystyle\int\sin x\,dx`, a: String.raw`-\cos x+C` },
+        { id: "cos", q: String.raw`\displaystyle\int\cos x\,dx`, a: String.raw`\sin x+C` },
+        { id: "sec2", q: String.raw`\displaystyle\int\frac{dx}{\cos^2x}`, a: String.raw`\tg x+C` },
+        { id: "csc2", q: String.raw`\displaystyle\int\frac{dx}{\sin^2x}`, a: String.raw`-\ctg x+C` },
+        { id: "arctg", q: String.raw`\displaystyle\int\frac{dx}{a^2+x^2}`, a: String.raw`\dfrac1a\arctg\dfrac xa+C` },
+        { id: "arcsin", q: String.raw`\displaystyle\int\frac{dx}{\sqrt{a^2-x^2}}`, a: String.raw`\arcsin\dfrac xa+C` },
+        { id: "diff-sq", q: String.raw`\displaystyle\int\frac{dx}{x^2-a^2}`, a: String.raw`\dfrac1{2a}\ln\left|\dfrac{x-a}{x+a}\right|+C` },
+        { id: "root-sq", q: String.raw`\displaystyle\int\frac{dx}{\sqrt{x^2\pm a^2}}`, a: String.raw`\ln\left|x+\sqrt{x^2\pm a^2}\right|+C` }
+      ]
+    }
+  };
 
   function loadSet(key) {
     try {
@@ -41,6 +83,7 @@
 
   let completed = loadSet(STORAGE_PROGRESS);
   let solvedTasks = loadSet(STORAGE_SOLVED);
+  let knownTableRows = loadSet(STORAGE_TABLES);
   let storageWarned = false;
   const openModules = new Set();
   let currentLessonId = null;
@@ -83,6 +126,9 @@
   }
   function saveSolved() {
     if (!safeSet(STORAGE_SOLVED, JSON.stringify(Array.from(solvedTasks)))) warnStorage();
+  }
+  function saveTableProgress() {
+    if (!safeSet(STORAGE_TABLES, JSON.stringify(Array.from(knownTableRows)))) warnStorage();
   }
 
   /* ---------- MathJax ---------- */
@@ -997,6 +1043,154 @@
 
   /* ---------- cheatsheet ---------- */
 
+  function studyTableHtml(kind) {
+    const spec = STUDY_TABLES[kind];
+    const rows = spec.rows.map((row) => {
+      const key = kind + ":" + row.id;
+      return (
+        '<tr class="study-row" data-study-key="' + escapeAttr(key) + '">' +
+          '<td class="study-q">\\(' + row.q + '\\)</td>' +
+          '<td class="study-a"><span class="study-a-inner">\\(' + row.a + '\\)</span><span class="study-mask" aria-hidden="true">?</span></td>' +
+          '<td class="study-act">' +
+            '<button type="button" class="study-btn study-reveal">Показать</button>' +
+            '<button type="button" class="study-btn study-know">Знаю</button>' +
+            '<button type="button" class="study-btn study-again">Повторить</button>' +
+          "</td>" +
+        "</tr>"
+      );
+    }).join("");
+
+    return (
+      '<div class="study-table" data-study="' + kind + '">' +
+        '<div class="study-bar">' +
+          '<div class="study-bar-main">' +
+            '<div class="study-progress-text"><span>Заучено</span> <strong data-study-count>0</strong> <span>/ ' + spec.rows.length + "</span></div>" +
+            '<div class="study-progress"><span data-study-fill></span></div>' +
+          "</div>" +
+          '<div class="study-controls">' +
+            '<button type="button" class="btn btn-primary study-toggle" aria-pressed="false">Учить таблицу</button>' +
+            '<select class="study-filter" data-study-filter aria-label="Какие строки показывать">' +
+              '<option value="all">Все строки</option>' +
+              '<option value="unknown">Только невыученные</option>' +
+              '<option value="known">Только выученные</option>' +
+            "</select>" +
+            '<button type="button" class="btn btn-ghost study-shuffle">Перемешать</button>' +
+          "</div>" +
+        "</div>" +
+        '<div class="study-table-wrap">' +
+          '<table class="study-grid">' +
+            "<thead><tr><th>" + spec.headers[0] + "</th><th>" + spec.headers[1] + '</th><th class="study-act-head">Проверка</th></tr></thead>' +
+            "<tbody>" + rows + "</tbody>" +
+          "</table>" +
+        "</div>" +
+        '<div class="study-empty" hidden>В этой выборке нет строк — переключите фильтр.</div>' +
+      "</div>"
+    );
+  }
+
+  function updateStudyTable(kind) {
+    const wrap = main.querySelector('.study-table[data-study="' + kind + '"]');
+    if (!wrap) return;
+    const spec = STUDY_TABLES[kind];
+    const studying = wrap.classList.contains("studying");
+    const filterSel = wrap.querySelector(".study-filter");
+    const filter = studying && filterSel ? filterSel.value : "all";
+    const rows = Array.from(wrap.querySelectorAll(".study-row"));
+    let knownCount = 0;
+    let visibleCount = 0;
+
+    rows.forEach((row) => {
+      const known = knownTableRows.has(row.dataset.studyKey);
+      row.classList.toggle("known", known);
+      const mask = row.querySelector(".study-mask");
+      if (mask) mask.textContent = known ? "✓" : "?";
+      if (known) knownCount++;
+
+      let visible = true;
+      if (studying && filter === "unknown") visible = !known;
+      if (studying && filter === "known") visible = known;
+      row.hidden = !visible;
+      if (visible) visibleCount++;
+      if (!visible || !studying) row.classList.remove("revealed");
+    });
+
+    const count = wrap.querySelector("[data-study-count]");
+    if (count) count.textContent = String(knownCount);
+    const fill = wrap.querySelector("[data-study-fill]");
+    if (fill) fill.style.width = (knownCount / spec.rows.length * 100) + "%";
+    const empty = wrap.querySelector(".study-empty");
+    if (empty) empty.hidden = !(studying && visibleCount === 0);
+    const toggle = wrap.querySelector(".study-toggle");
+    if (toggle) {
+      toggle.textContent = studying ? "Обычная таблица" : "Учить таблицу";
+      toggle.setAttribute("aria-pressed", studying ? "true" : "false");
+    }
+  }
+
+  function bindStudyTables() {
+    main.querySelectorAll(".study-table").forEach((wrap) => {
+      const kind = wrap.dataset.study;
+      const toggle = wrap.querySelector(".study-toggle");
+      const filterSel = wrap.querySelector(".study-filter");
+      const shuffle = wrap.querySelector(".study-shuffle");
+      if (!kind || !toggle) return;
+
+      toggle.addEventListener("click", () => {
+        const on = wrap.classList.toggle("studying");
+        if (!on && filterSel) filterSel.value = "all";
+        updateStudyTable(kind);
+      });
+
+      if (filterSel) {
+        filterSel.addEventListener("change", () => updateStudyTable(kind));
+      }
+
+      if (shuffle) {
+        shuffle.addEventListener("click", () => {
+          const tbody = wrap.querySelector("tbody");
+          if (!tbody) return;
+          const rows = Array.from(tbody.querySelectorAll(".study-row"));
+          for (let i = rows.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            const tmp = rows[i];
+            rows[i] = rows[j];
+            rows[j] = tmp;
+          }
+          rows.forEach((row) => tbody.appendChild(row));
+          updateStudyTable(kind);
+        });
+      }
+
+      wrap.addEventListener("click", (event) => {
+        const row = event.target.closest(".study-row");
+        if (!row || !wrap.classList.contains("studying")) return;
+        const btn = event.target.closest("button");
+        if (btn) {
+          const key = row.dataset.studyKey;
+          if (btn.classList.contains("study-reveal")) {
+            row.classList.add("revealed");
+          } else if (btn.classList.contains("study-know")) {
+            knownTableRows.add(key);
+            saveTableProgress();
+            row.classList.remove("revealed");
+            updateStudyTable(kind);
+          } else if (btn.classList.contains("study-again")) {
+            knownTableRows.delete(key);
+            saveTableProgress();
+            row.classList.remove("known", "revealed");
+            updateStudyTable(kind);
+          }
+          return;
+        }
+        if (event.target.closest(".study-q, .study-a")) {
+          row.classList.toggle("revealed");
+        }
+      });
+
+      updateStudyTable(kind);
+    });
+  }
+
   function renderCheatsheet() {
     currentLessonId = null;
     document.title = "Шпаргалка — МатАнализ";
@@ -1012,33 +1206,14 @@
         "</header>" +
 
         '<article class="theory cheat">' +
+          '<p class="study-hint">Таблицы можно учить прямо здесь: нажмите «Учить таблицу» — ответы скроются, отмечайте «Знаю» и перемешивайте строки. Прогресс сохраняется.</p>' +
           '<h2>Производные</h2>' +
-          '<table><tr><th>Функция</th><th>Производная</th><th>Функция</th><th>Производная</th></tr>' +
-          '<tr><td>\\(C\\)</td><td>\\(0\\)</td><td>\\(\\tg x\\)</td><td>\\(\\dfrac1{\\cos^2x}\\)</td></tr>' +
-          '<tr><td>\\(x^\\alpha\\)</td><td>\\(\\alpha x^{\\alpha-1}\\)</td><td>\\(\\ctg x\\)</td><td>\\(-\\dfrac1{\\sin^2x}\\)</td></tr>' +
-          '<tr><td>\\(a^x\\)</td><td>\\(a^x\\ln a\\)</td><td>\\(\\arcsin x\\)</td><td>\\(\\dfrac1{\\sqrt{1-x^2}}\\)</td></tr>' +
-          '<tr><td>\\(e^x\\)</td><td>\\(e^x\\)</td><td>\\(\\arccos x\\)</td><td>\\(-\\dfrac1{\\sqrt{1-x^2}}\\)</td></tr>' +
-          '<tr><td>\\(\\ln|x|\\)</td><td>\\(\\dfrac1x\\)</td><td>\\(\\arctg x\\)</td><td>\\(\\dfrac1{1+x^2}\\)</td></tr>' +
-          '<tr><td>\\(\\sin x\\)</td><td>\\(\\cos x\\)</td><td>\\(\\operatorname{arcctg}x\\)</td><td>\\(-\\dfrac1{1+x^2}\\)</td></tr>' +
-          '<tr><td>\\(\\cos x\\)</td><td>\\(-\\sin x\\)</td><td>\\(\\sh x\\)</td><td>\\(\\ch x\\)</td></tr>' +
-          '<tr><td>\\(\\log_a x\\)</td><td>\\(\\dfrac1{x\\ln a}\\)</td><td>\\(\\ch x\\)</td><td>\\(\\sh x\\)</td></tr></table>' +
+          studyTableHtml("derivatives") +
           '<div class="cheat-formula">\\[ (uv)\'=u\'v+uv\',\\qquad \\left(\\frac uv\\right)\'=\\frac{u\'v-uv\'}{v^2},\\qquad (f(g(x)))\'=f\'(g(x))g\'(x). \\]</div>' +
           '<div class="cheat-formula">\\[ y\'_x=\\frac{\\psi\'(t)}{\\varphi\'(t)},\\qquad g\'(y_0)=\\frac1{f\'(x_0)},\\qquad (u^v)\'=u^v\\left(v\'\\ln u+v\\frac{u\'}{u}\\right). \\]</div>' +
 
           '<h2>Интегралы</h2>' +
-          '<table><tr><th>Интеграл</th><th>Результат</th></tr>' +
-          '<tr><td>\\(\\displaystyle\\int x^\\alpha dx\\)</td><td>\\(\\dfrac{x^{\\alpha+1}}{\\alpha+1}+C,\\ \\alpha\\ne-1\\)</td></tr>' +
-          '<tr><td>\\(\\displaystyle\\int\\frac{dx}{x}\\)</td><td>\\(\\ln|x|+C\\)</td></tr>' +
-          '<tr><td>\\(\\displaystyle\\int e^xdx\\)</td><td>\\(e^x+C\\)</td></tr>' +
-          '<tr><td>\\(\\displaystyle\\int a^xdx\\)</td><td>\\(\\dfrac{a^x}{\\ln a}+C\\)</td></tr>' +
-          '<tr><td>\\(\\displaystyle\\int\\sin x\\,dx\\)</td><td>\\(-\\cos x+C\\)</td></tr>' +
-          '<tr><td>\\(\\displaystyle\\int\\cos x\\,dx\\)</td><td>\\(\\sin x+C\\)</td></tr>' +
-          '<tr><td>\\(\\displaystyle\\int\\frac{dx}{\\cos^2x}\\)</td><td>\\(\\tg x+C\\)</td></tr>' +
-          '<tr><td>\\(\\displaystyle\\int\\frac{dx}{\\sin^2x}\\)</td><td>\\(-\\ctg x+C\\)</td></tr>' +
-          '<tr><td>\\(\\displaystyle\\int\\frac{dx}{a^2+x^2}\\)</td><td>\\(\\dfrac1a\\arctg\\dfrac xa+C\\)</td></tr>' +
-          '<tr><td>\\(\\displaystyle\\int\\frac{dx}{\\sqrt{a^2-x^2}}\\)</td><td>\\(\\arcsin\\dfrac xa+C\\)</td></tr>' +
-          '<tr><td>\\(\\displaystyle\\int\\frac{dx}{x^2-a^2}\\)</td><td>\\(\\dfrac1{2a}\\ln\\left|\\dfrac{x-a}{x+a}\\right|+C\\)</td></tr>' +
-          '<tr><td>\\(\\displaystyle\\int\\frac{dx}{\\sqrt{x^2\\pm a^2}}\\)</td><td>\\(\\ln\\left|x+\\sqrt{x^2\\pm a^2}\\right|+C\\)</td></tr></table>' +
+          studyTableHtml("integrals") +
           '<div class="cheat-formula">\\[ \\int u\\,dv=uv-\\int v\\,du,\\qquad \\int f(\\varphi(x))\\varphi\'(x)\\,dx=F(\\varphi(x))+C. \\]</div>' +
 
           '<h2>Формулы Маклорена</h2>' +
@@ -1070,6 +1245,7 @@
     if (cheatsheetLink) cheatsheetLink.classList.add("active");
     updateProgressUI();
     closeMobile();
+    bindStudyTables();
     typesetMath(main);
   }
 
@@ -1136,15 +1312,17 @@
   /* ---------- reset ---------- */
 
   resetBtn.addEventListener("click", () => {
-    if (!completed.size && !solvedTasks.size) {
+    if (!completed.size && !solvedTasks.size && !knownTableRows.size) {
       toast("Прогресс и так пуст");
       return;
     }
-    if (!window.confirm("Сбросить прогресс подготовки и решённые задачи?")) return;
+    if (!window.confirm("Сбросить прогресс подготовки, решённые задачи и выученные формулы?")) return;
     completed = new Set();
     solvedTasks = new Set();
+    knownTableRows = new Set();
     saveProgress();
     saveSolved();
+    saveTableProgress();
     try {
       localStorage.removeItem(STORAGE_LAST);
     } catch (e) { /* ignore */ }
