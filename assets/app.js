@@ -426,9 +426,9 @@
 
         '<a class="home-game" href="#/game">' +
           '<div class="hg-copy">' +
-            '<span class="hg-kicker">Мини-игра &middot; 60 секунд &middot; 3 жизни</span>' +
+            '<span class="hg-kicker">3D-игра &middot; 60 секунд &middot; 3 жизни</span>' +
             '<h2>Matan <span>Rush</span></h2>' +
-            "<p>Формулы, теория и задачи на скорость. Держи серию, не теряй жизни и установи рекорд.</p>" +
+            "<p>Управляй кораблём на 3D-арене: выбирай врата с верным ответом, держи серию и не теряй жизни.</p>" +
           "</div>" +
           '<div class="hg-side">' +
             '<span class="hg-best">' + escapeHtml(gameBest) + "</span>" +
@@ -1396,7 +1396,9 @@
     { id: "tasks", code: "TT", title: "Задачи", desc: "Практические задачи с расчётами и пределами." }
   ];
   const gamePoolCache = {};
+  const GAME_LANES = [-4.5, -1.5, 1.5, 4.5];
   let gameState = null;
+  let game3d = null;
 
   function questionCountLabel(n) {
     const mod10 = n % 10;
@@ -1525,6 +1527,7 @@
   }
 
   function leaveGame() {
+    stopGame3D();
     if (!gameState) return;
     if (gameState.timerId) clearInterval(gameState.timerId);
     if (gameState.nextId) clearTimeout(gameState.nextId);
@@ -1556,16 +1559,16 @@
       '<div class="page game-page">' +
         '<nav class="breadcrumbs" aria-label="Хлебные крошки"><a href="#/">Курс</a><span class="sep">/</span><span>Игра</span></nav>' +
         '<header class="lesson-head game-head">' +
-          '<span class="lesson-kicker">Мини-игра &middot; Matan Rush</span>' +
+          '<span class="lesson-kicker">3D-игра &middot; Matan Rush</span>' +
           '<h1 class="lesson-title">Matan <span class="accent">Rush</span></h1>' +
-          '<div class="lesson-meta"><span>60 секунд</span><span>3 жизни</span><span>серия увеличивает счёт</span></div>' +
+          '<div class="lesson-meta"><span>3D-арена</span><span>60 секунд</span><span>3 жизни</span><span>серия увеличивает счёт</span></div>' +
         "</header>" +
 
         '<div class="game-start-grid">' +
           '<div class="game-rules">' +
-            '<div class="game-rule"><span class="gr-n">01</span><div><strong>Выбери ответ</strong><p>Четыре варианта: нажми на подходящий или используй клавиши 1–4.</p></div></div>' +
+            '<div class="game-rule"><span class="gr-n">01</span><div><strong>Веди корабль к вратам</strong><p>Наведи или нажми на вариант — корабль на 3D-арене пойдёт к нужным вратам. Клавиши 1–4 тоже работают.</p></div></div>' +
             '<div class="game-rule"><span class="gr-n">02</span><div><strong>Держи серию</strong><p>Каждый верный ответ добавляет очки, а серия подряд увеличивает награду.</p></div></div>' +
-            '<div class="game-rule"><span class="gr-n">03</span><div><strong>Не теряй жизни</strong><p>Ошибка снимает одну жизнь. Три ошибки или ноль на таймере — финиш.</p></div></div>' +
+            '<div class="game-rule"><span class="gr-n">03</span><div><strong>Не теряй жизни</strong><p>Ошибка снимает одну жизнь и трясёт камеру. Три ошибки или ноль на таймере — финиш.</p></div></div>' +
           "</div>" +
           '<div class="game-record-card">' +
             '<span class="grc-label">Личный рекорд</span>' +
@@ -1612,7 +1615,13 @@
       locked: false,
       lastTick: Date.now(),
       timerId: null,
-      nextId: null
+      nextId: null,
+      hoverLane: -1,
+      shipX: 0,
+      shake: 0,
+      answerIndex: null,
+      correctIndex: null,
+      answerCorrect: null
     };
     renderGamePlay();
     updateGameHud();
@@ -1634,6 +1643,14 @@
           '<div class="game-hud-cell"><span>Жизни</span><strong id="gameLives" class="game-lives"></strong></div>' +
         "</div>" +
         '<div class="game-timebar"><i id="gameTimeFill"></i></div>' +
+        '<section class="game-arena" id="gameArena">' +
+          '<canvas id="gameCanvas" aria-hidden="true"></canvas>' +
+          '<div class="arena-top"><span class="arena-tag">3D ARENA</span><span class="arena-status" id="arenaStatus">ВЫБЕРИ ВРАТА</span></div>' +
+          '<div class="arena-labels" id="arenaLabels">' +
+            [0, 1, 2, 3].map((i) => '<span class="arena-label" data-lane="' + i + '">0' + (i + 1) + "</span>").join("") +
+          "</div>" +
+          '<div class="arena-scan" aria-hidden="true"></div>' +
+        "</section>" +
         '<section class="game-stage" id="gameStage">' +
           '<div class="game-qmeta"><span id="gameCategory"></span><span id="gameProgress"></span></div>' +
           '<div class="game-question" id="gameQuestion"></div>' +
@@ -1658,6 +1675,9 @@
         if (!btn) return;
         answerGame(Number(btn.dataset.gameAnswer));
       });
+      optionsEl.addEventListener("mouseleave", () => {
+        if (gameState && !gameState.locked) gameState.hoverLane = -1;
+      });
     }
     const quitBtn = document.getElementById("gameQuit");
     if (quitBtn) {
@@ -1667,6 +1687,8 @@
       });
     }
     renderGameQuestion();
+    const canvas = document.getElementById("gameCanvas");
+    if (canvas) startGame3D(canvas);
   }
 
   function renderGameQuestion() {
@@ -1685,8 +1707,14 @@
     const feedback = document.getElementById("gameFeedback");
     if (!question || !options) return;
 
+    s.hoverLane = -1;
+    s.answerIndex = null;
+    s.correctIndex = null;
+    s.answerCorrect = null;
     if (category) category.textContent = q.category;
     if (progress) progress.textContent = "Вопрос " + (s.idx + 1);
+    const arenaStatus = document.getElementById("arenaStatus");
+    if (arenaStatus) arenaStatus.textContent = "ВЫБЕРИ ВРАТА";
     if (feedback) {
       feedback.className = "game-feedback";
       feedback.innerHTML = "";
@@ -1698,6 +1726,13 @@
         '<span class="go-text">' + option + "</span>" +
       "</button>"
     ).join("");
+    Array.from(options.querySelectorAll(".game-option")).forEach((btn, index) => {
+      const selectLane = () => {
+        if (gameState && !gameState.locked) gameState.hoverLane = index;
+      };
+      btn.addEventListener("mouseenter", selectLane);
+      btn.addEventListener("focus", selectLane);
+    });
     updateGameHud();
     typesetMath(document.getElementById("gameStage"));
   }
@@ -1746,6 +1781,11 @@
     if (!q || index < 0 || index >= q.options.length) return;
     s.locked = true;
     const correct = index === q.correct;
+    s.hoverLane = index;
+    s.answerIndex = index;
+    s.correctIndex = q.correct;
+    s.answerCorrect = correct;
+    if (!correct) s.shake = 1;
     let gain = 0;
     s.total++;
     if (correct) {
@@ -1774,6 +1814,8 @@
       if (i === index && !correct) btn.classList.add("wrong");
     });
 
+    const arenaStatus = document.getElementById("arenaStatus");
+    if (arenaStatus) arenaStatus.textContent = correct ? "ВЕРНО · +" + gain : "ОШИБКА";
     const feedback = document.getElementById("gameFeedback");
     if (feedback) {
       feedback.className = "game-feedback show " + (correct ? "ok" : "bad");
@@ -1805,6 +1847,7 @@
     const s = gameState;
     if (!s || s.ended) return;
     s.ended = true;
+    stopGame3D();
     if (s.timerId) {
       clearInterval(s.timerId);
       s.timerId = null;
@@ -1896,6 +1939,530 @@
         renderGame();
       });
     }
+  }
+
+  /* ---------- Matan Rush 3D ---------- */
+
+  const GAME_VS_BOX =
+    "attribute vec3 aPos;" +
+    "attribute vec3 aNormal;" +
+    "uniform mat4 uModel;" +
+    "uniform mat4 uViewProj;" +
+    "uniform mat3 uNormalMat;" +
+    "varying vec3 vNormal;" +
+    "varying vec3 vWorld;" +
+    "void main() {" +
+      "vec4 world = uModel * vec4(aPos, 1.0);" +
+      "vWorld = world.xyz;" +
+      "vNormal = normalize(uNormalMat * aNormal);" +
+      "gl_Position = uViewProj * world;" +
+    "}";
+
+  const GAME_FS_BOX =
+    "precision mediump float;" +
+    "uniform vec3 uColor;" +
+    "uniform float uGlow;" +
+    "varying vec3 vNormal;" +
+    "varying vec3 vWorld;" +
+    "void main() {" +
+      "vec3 n = normalize(vNormal);" +
+      "vec3 light = normalize(vec3(0.35, 0.9, 0.55));" +
+      "float diff = max(dot(n, light), 0.0);" +
+      "float rim = pow(1.0 - max(dot(n, normalize(vec3(0.0, 0.2, 1.0))), 0.0), 2.0);" +
+      "float shade = 0.28 + 0.58 * diff + 0.28 * rim;" +
+      "vec3 col = uColor * shade + uColor * uGlow * 0.65;" +
+      "float dist = length(vWorld - vec3(0.0, 1.4, -2.0));" +
+      "float fog = clamp(1.0 - (dist - 8.0) / 20.0, 0.12, 1.0);" +
+      "gl_FragColor = vec4(mix(vec3(0.02, 0.025, 0.032), col, fog), 1.0);" +
+    "}";
+
+  const GAME_VS_GRID =
+    "attribute vec3 aPos;" +
+    "uniform mat4 uViewProj;" +
+    "varying vec3 vWorld;" +
+    "void main() {" +
+      "vWorld = aPos;" +
+      "gl_Position = uViewProj * vec4(aPos, 1.0);" +
+    "}";
+
+  const GAME_FS_GRID =
+    "precision mediump float;" +
+    "varying vec3 vWorld;" +
+    "void main() {" +
+      "float gx = smoothstep(0.46, 0.5, abs(fract(vWorld.x + 0.5) - 0.5));" +
+      "float gz = smoothstep(0.46, 0.5, abs(fract(vWorld.z + 0.5) - 0.5));" +
+      "float line = max(gx, gz);" +
+      "float d = length(vWorld.xz - vec2(0.0, -3.0));" +
+      "float fade = exp(-d * 0.055);" +
+      "vec3 base = vec3(0.022, 0.027, 0.034);" +
+      "vec3 glow = vec3(0.85, 0.996, 0.114);" +
+      "gl_FragColor = vec4(mix(base, glow, line * 0.42 * fade), 1.0);" +
+    "}";
+
+  const GAME_VS_STARS =
+    "attribute vec3 aPos;" +
+    "attribute float aSize;" +
+    "attribute float aTint;" +
+    "uniform mat4 uViewProj;" +
+    "uniform float uTime;" +
+    "uniform float uPixelRatio;" +
+    "varying float vTint;" +
+    "void main() {" +
+      "vec3 p = aPos;" +
+      "p.z = mod(aPos.z + uTime * (1.6 + aSize * 2.4) + 24.0, 34.0) - 27.0;" +
+      "vec4 clip = uViewProj * vec4(p, 1.0);" +
+      "gl_Position = clip;" +
+      "gl_PointSize = clamp((1.0 + aSize * 2.8) * 18.0 / max(3.0, clip.w), 1.0, 4.5) * uPixelRatio;" +
+      "vTint = aTint;" +
+    "}";
+
+  const GAME_FS_STARS =
+    "precision mediump float;" +
+    "varying float vTint;" +
+    "void main() {" +
+      "vec2 d = gl_PointCoord - vec2(0.5);" +
+      "if (dot(d, d) > 0.25) discard;" +
+      "vec3 c = mix(vec3(0.78, 0.82, 0.75), vec3(0.85, 0.996, 0.114), vTint);" +
+      "gl_FragColor = vec4(c, 0.72);" +
+    "}";
+
+  function m4Identity() {
+    return new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  }
+
+  function m4Multiply(a, b) {
+    const out = new Float32Array(16);
+    for (let c = 0; c < 4; c++) {
+      for (let r = 0; r < 4; r++) {
+        out[c * 4 + r] =
+          a[r] * b[c * 4] +
+          a[4 + r] * b[c * 4 + 1] +
+          a[8 + r] * b[c * 4 + 2] +
+          a[12 + r] * b[c * 4 + 3];
+      }
+    }
+    return out;
+  }
+
+  function m4Perspective(fovy, aspect, near, far) {
+    const f = 1 / Math.tan(fovy / 2);
+    const nf = 1 / (near - far);
+    return new Float32Array([
+      f / aspect, 0, 0, 0,
+      0, f, 0, 0,
+      0, 0, (far + near) * nf, -1,
+      0, 0, 2 * far * near * nf, 0
+    ]);
+  }
+
+  function v3Cross(a, b) {
+    return [
+      a[1] * b[2] - a[2] * b[1],
+      a[2] * b[0] - a[0] * b[2],
+      a[0] * b[1] - a[1] * b[0]
+    ];
+  }
+
+  function v3Normalize(v) {
+    const len = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) || 1;
+    return [v[0] / len, v[1] / len, v[2] / len];
+  }
+
+  function v3Dot(a, b) {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  }
+
+  function m4LookAt(eye, target, up) {
+    const z = v3Normalize([eye[0] - target[0], eye[1] - target[1], eye[2] - target[2]]);
+    const x = v3Normalize(v3Cross(up, z));
+    const y = v3Cross(z, x);
+    return new Float32Array([
+      x[0], y[0], z[0], 0,
+      x[1], y[1], z[1], 0,
+      x[2], y[2], z[2], 0,
+      -v3Dot(x, eye), -v3Dot(y, eye), -v3Dot(z, eye), 1
+    ]);
+  }
+
+  function m4Translate(x, y, z) {
+    return new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1]);
+  }
+
+  function m4Scale(x, y, z) {
+    return new Float32Array([x, 0, 0, 0, 0, y, 0, 0, 0, 0, z, 0, 0, 0, 0, 1]);
+  }
+
+  function m4RotX(a) {
+    const c = Math.cos(a);
+    const s = Math.sin(a);
+    return new Float32Array([1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1]);
+  }
+
+  function m4RotY(a) {
+    const c = Math.cos(a);
+    const s = Math.sin(a);
+    return new Float32Array([c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1]);
+  }
+
+  function m4Model(pos, scale, rot) {
+    let m = m4Translate(pos[0], pos[1], pos[2]);
+    if (rot) {
+      if (rot.y) m = m4Multiply(m, m4RotY(rot.y));
+      if (rot.x) m = m4Multiply(m, m4RotX(rot.x));
+    }
+    return m4Multiply(m, m4Scale(scale[0], scale[1], scale[2]));
+  }
+
+  function m3FromM4(m) {
+    return new Float32Array([m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]]);
+  }
+
+  function projectPoint3D(p, vp, width, height) {
+    const x = vp[0] * p[0] + vp[4] * p[1] + vp[8] * p[2] + vp[12];
+    const y = vp[1] * p[0] + vp[5] * p[1] + vp[9] * p[2] + vp[13];
+    const z = vp[2] * p[0] + vp[6] * p[1] + vp[10] * p[2] + vp[14];
+    const w = vp[3] * p[0] + vp[7] * p[1] + vp[11] * p[2] + vp[15];
+    if (w <= 0.001) return null;
+    return {
+      x: (x / w * 0.5 + 0.5) * width,
+      y: (1 - (y / w * 0.5 + 0.5)) * height,
+      z: z / w
+    };
+  }
+
+  function game3dCompile(gl, type, source) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+      const log = gl.getShaderInfoLog(shader);
+      gl.deleteShader(shader);
+      throw new Error("3D shader error: " + log);
+    }
+    return shader;
+  }
+
+  function game3dProgram(gl, vsSource, fsSource) {
+    const vs = game3dCompile(gl, gl.VERTEX_SHADER, vsSource);
+    const fs = game3dCompile(gl, gl.FRAGMENT_SHADER, fsSource);
+    const program = gl.createProgram();
+    gl.attachShader(program, vs);
+    gl.attachShader(program, fs);
+    gl.linkProgram(program);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      const log = gl.getProgramInfoLog(program);
+      gl.deleteProgram(program);
+      throw new Error("3D link error: " + log);
+    }
+    return program;
+  }
+
+  function game3dBoxData() {
+    const faces = [
+      { n: [0, 0, 1], v: [[-0.5, -0.5, 0.5], [0.5, -0.5, 0.5], [0.5, 0.5, 0.5], [-0.5, 0.5, 0.5]] },
+      { n: [0, 0, -1], v: [[0.5, -0.5, -0.5], [-0.5, -0.5, -0.5], [-0.5, 0.5, -0.5], [0.5, 0.5, -0.5]] },
+      { n: [1, 0, 0], v: [[0.5, -0.5, 0.5], [0.5, -0.5, -0.5], [0.5, 0.5, -0.5], [0.5, 0.5, 0.5]] },
+      { n: [-1, 0, 0], v: [[-0.5, -0.5, -0.5], [-0.5, -0.5, 0.5], [-0.5, 0.5, 0.5], [-0.5, 0.5, -0.5]] },
+      { n: [0, 1, 0], v: [[-0.5, 0.5, 0.5], [0.5, 0.5, 0.5], [0.5, 0.5, -0.5], [-0.5, 0.5, -0.5]] },
+      { n: [0, -1, 0], v: [[-0.5, -0.5, -0.5], [0.5, -0.5, -0.5], [0.5, -0.5, 0.5], [-0.5, -0.5, 0.5]] }
+    ];
+    const verts = [];
+    const indices = [];
+    faces.forEach((face, fi) => {
+      face.v.forEach((v) => {
+        verts.push(v[0], v[1], v[2], face.n[0], face.n[1], face.n[2]);
+      });
+      const o = fi * 4;
+      indices.push(o, o + 1, o + 2, o, o + 2, o + 3);
+    });
+    return { verts: new Float32Array(verts), indices: new Uint16Array(indices) };
+  }
+
+  function startGame3D(canvas) {
+    stopGame3D();
+    let gl = null;
+    try {
+      gl = canvas.getContext("webgl", { antialias: true, alpha: false, powerPreference: "high-performance" }) ||
+        canvas.getContext("experimental-webgl");
+    } catch (e) {
+      gl = null;
+    }
+    if (!gl) {
+      if (canvas.parentElement) canvas.parentElement.classList.add("no-webgl");
+      return;
+    }
+
+    let ctx;
+    try {
+      const boxProg = game3dProgram(gl, GAME_VS_BOX, GAME_FS_BOX);
+      const gridProg = game3dProgram(gl, GAME_VS_GRID, GAME_FS_GRID);
+      const starsProg = game3dProgram(gl, GAME_VS_STARS, GAME_FS_STARS);
+
+      const box = {
+        prog: boxProg,
+        aPos: gl.getAttribLocation(boxProg, "aPos"),
+        aNormal: gl.getAttribLocation(boxProg, "aNormal"),
+        uModel: gl.getUniformLocation(boxProg, "uModel"),
+        uViewProj: gl.getUniformLocation(boxProg, "uViewProj"),
+        uNormalMat: gl.getUniformLocation(boxProg, "uNormalMat"),
+        uColor: gl.getUniformLocation(boxProg, "uColor"),
+        uGlow: gl.getUniformLocation(boxProg, "uGlow")
+      };
+      const grid = {
+        prog: gridProg,
+        aPos: gl.getAttribLocation(gridProg, "aPos"),
+        uViewProj: gl.getUniformLocation(gridProg, "uViewProj")
+      };
+      const stars = {
+        prog: starsProg,
+        aPos: gl.getAttribLocation(starsProg, "aPos"),
+        aSize: gl.getAttribLocation(starsProg, "aSize"),
+        aTint: gl.getAttribLocation(starsProg, "aTint"),
+        uViewProj: gl.getUniformLocation(starsProg, "uViewProj"),
+        uTime: gl.getUniformLocation(starsProg, "uTime"),
+        uPixelRatio: gl.getUniformLocation(starsProg, "uPixelRatio")
+      };
+
+      const cube = game3dBoxData();
+      const boxBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, boxBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, cube.verts, gl.STATIC_DRAW);
+      const boxIdx = gl.createBuffer();
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, boxIdx);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, cube.indices, gl.STATIC_DRAW);
+
+      const gridBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, gridBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+        -16, 0, 8, 16, 0, 8, 16, 0, -26,
+        -16, 0, 8, 16, 0, -26, -16, 0, -26
+      ]), gl.STATIC_DRAW);
+
+      const starCount = 190;
+      const starData = new Float32Array(starCount * 5);
+      for (let i = 0; i < starCount; i++) {
+        starData[i * 5] = (Math.random() - 0.5) * 30;
+        starData[i * 5 + 1] = 0.25 + Math.random() * 8.5;
+        starData[i * 5 + 2] = Math.random() * 34 - 27;
+        starData[i * 5 + 3] = Math.random();
+        starData[i * 5 + 4] = Math.random() < 0.22 ? 1 : 0;
+      }
+      const starBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, starBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, starData, gl.STATIC_DRAW);
+
+      ctx = {
+        gl: gl,
+        canvas: canvas,
+        box: box,
+        grid: grid,
+        stars: stars,
+        boxBuf: boxBuf,
+        boxIdx: boxIdx,
+        gridBuf: gridBuf,
+        starBuf: starBuf,
+        starCount: starCount,
+        labels: Array.from((canvas.parentElement || document).querySelectorAll(".arena-label")),
+        raf: 0,
+        observer: null,
+        onResize: null,
+        width: 0,
+        height: 0,
+        dpr: 1,
+        last: 0,
+        time: 0
+      };
+    } catch (e) {
+      if (canvas.parentElement) canvas.parentElement.classList.add("no-webgl");
+      return;
+    }
+
+    game3d = ctx;
+    ctx.onResize = () => resizeGame3D(ctx);
+    window.addEventListener("resize", ctx.onResize);
+    if (window.ResizeObserver) {
+      ctx.observer = new ResizeObserver(ctx.onResize);
+      ctx.observer.observe(canvas.parentElement);
+    }
+    resizeGame3D(ctx);
+
+    const loop = (now) => {
+      if (game3d !== ctx) return;
+      ctx.raf = requestAnimationFrame(loop);
+      renderGame3D(ctx, now);
+    };
+    ctx.raf = requestAnimationFrame(loop);
+  }
+
+  function stopGame3D() {
+    if (!game3d) return;
+    if (game3d.raf) cancelAnimationFrame(game3d.raf);
+    if (game3d.observer) game3d.observer.disconnect();
+    if (game3d.onResize) window.removeEventListener("resize", game3d.onResize);
+    game3d = null;
+  }
+
+  function resizeGame3D(ctx) {
+    if (!ctx || !ctx.canvas) return { width: 1, height: 1 };
+    const rect = ctx.canvas.getBoundingClientRect();
+    const width = Math.max(1, Math.round(rect.width));
+    const height = Math.max(1, Math.round(rect.height));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (ctx.width !== width || ctx.height !== height || ctx.dpr !== dpr) {
+      ctx.width = width;
+      ctx.height = height;
+      ctx.dpr = dpr;
+      ctx.canvas.width = Math.round(width * dpr);
+      ctx.canvas.height = Math.round(height * dpr);
+      ctx.gl.viewport(0, 0, ctx.canvas.width, ctx.canvas.height);
+    }
+    return { width: width, height: height };
+  }
+
+  function drawGameBox(ctx, model, color, glow) {
+    const gl = ctx.gl;
+    gl.uniformMatrix4fv(ctx.box.uModel, false, model);
+    gl.uniformMatrix3fv(ctx.box.uNormalMat, false, m3FromM4(model));
+    gl.uniform3f(ctx.box.uColor, color[0], color[1], color[2]);
+    gl.uniform1f(ctx.box.uGlow, glow || 0);
+    gl.drawElements(gl.TRIANGLES, 36, gl.UNSIGNED_SHORT, 0);
+  }
+
+  function renderGame3D(ctx, now) {
+    const gl = ctx.gl;
+    const s = gameState;
+    if (!s) return;
+    const firstFrame = ctx.last === 0;
+    const dt = firstFrame ? 0.016 : Math.min(0.05, Math.max(0.001, (now - ctx.last) / 1000));
+    ctx.last = now;
+    ctx.time += dt;
+    const t = ctx.time;
+
+    const size = resizeGame3D(ctx);
+    const width = size.width;
+    const height = size.height;
+    const aspect = width / height;
+
+    s.shake = Math.max(0, s.shake * Math.exp(-dt * 7));
+    const targetX = s.locked && s.answerIndex !== null
+      ? GAME_LANES[s.answerIndex]
+      : (s.hoverLane >= 0 ? GAME_LANES[s.hoverLane] : 0);
+    s.shipX += (targetX - s.shipX) * Math.min(1, dt * (s.locked ? 14 : 7));
+
+    const shakeX = Math.sin(t * 70) * 0.16 * s.shake;
+    const shakeY = Math.cos(t * 63) * 0.08 * s.shake;
+    const eye = [shakeX + Math.sin(t * 0.35) * 0.22, 2.6 + shakeY, 7.8];
+    const target = [0, 1.15, -4.2];
+    const view = m4LookAt(eye, target, [0, 1, 0]);
+    const proj = m4Perspective(52 * Math.PI / 180, aspect, 0.1, 60);
+    const vp = m4Multiply(proj, view);
+
+    gl.viewport(0, 0, ctx.canvas.width, ctx.canvas.height);
+    gl.clearColor(0.02, 0.025, 0.032, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
+
+    gl.useProgram(ctx.grid.prog);
+    gl.uniformMatrix4fv(ctx.grid.uViewProj, false, vp);
+    gl.bindBuffer(gl.ARRAY_BUFFER, ctx.gridBuf);
+    gl.enableVertexAttribArray(ctx.grid.aPos);
+    gl.vertexAttribPointer(ctx.grid.aPos, 3, gl.FLOAT, false, 0, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+    gl.useProgram(ctx.box.prog);
+    gl.uniformMatrix4fv(ctx.box.uViewProj, false, vp);
+    gl.bindBuffer(gl.ARRAY_BUFFER, ctx.boxBuf);
+    gl.enableVertexAttribArray(ctx.box.aPos);
+    gl.vertexAttribPointer(ctx.box.aPos, 3, gl.FLOAT, false, 24, 0);
+    gl.enableVertexAttribArray(ctx.box.aNormal);
+    gl.vertexAttribPointer(ctx.box.aNormal, 3, gl.FLOAT, false, 24, 12);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ctx.boxIdx);
+
+    for (let i = 0; i < 4; i++) {
+      let state = "idle";
+      if (s.locked) {
+        if (i === s.correctIndex) state = "correct";
+        else if (i === s.answerIndex) state = "wrong";
+        else state = "dim";
+      } else if (i === s.hoverLane) {
+        state = "hover";
+      }
+      let color = [0.42, 0.5, 0.1];
+      let glow = 0.18 + 0.08 * Math.sin(t * 2 + i);
+      if (state === "hover") {
+        color = [0.85, 0.996, 0.114];
+        glow = 0.62 + 0.16 * Math.sin(t * 8 + i);
+      } else if (state === "correct") {
+        color = [0.85, 1.0, 0.114];
+        glow = 0.85 + 0.2 * Math.sin(t * 12);
+      } else if (state === "wrong") {
+        color = [0.98, 0.3, 0.2];
+        glow = 0.72;
+      } else if (state === "dim") {
+        color = [0.15, 0.18, 0.15];
+        glow = 0.04;
+      }
+      const gx = GAME_LANES[i] + Math.sin(t * 0.8 + i) * 0.015;
+      const pump = state === "hover" || state === "correct" ? 1 + Math.sin(t * 7) * 0.02 : 1;
+      const gz = -6.0;
+      drawGameBox(ctx, m4Model([gx - 0.86, 1.35, gz], [0.22, 2.7 * pump, 0.24]), color, glow);
+      drawGameBox(ctx, m4Model([gx + 0.86, 1.35, gz], [0.22, 2.7 * pump, 0.24]), color, glow);
+      drawGameBox(ctx, m4Model([gx, 2.75, gz], [1.94, 0.22, 0.24]), color, glow);
+      drawGameBox(ctx, m4Model([gx, 0.055, gz + 0.45], [2.2, 0.09, 0.55]), color, glow * 0.8);
+      drawGameBox(ctx, m4Model([gx, 3.02, gz], [0.16, 0.16, 0.16]), color, glow + 0.25);
+    }
+
+    const shipX = s.shipX;
+    const shipY = 0.6 + Math.sin(t * 2.2) * 0.04;
+    const shipZ = 1.25;
+    const shipColor = s.locked && s.answerCorrect === false ? [0.86, 0.82, 0.74] : [0.85, 0.996, 0.114];
+    const wingColor = s.locked && s.answerCorrect === false ? [0.55, 0.52, 0.48] : [0.55, 0.68, 0.1];
+    drawGameBox(ctx, m4Model([shipX, shipY, shipZ], [0.36, 0.18, 0.9]), shipColor, 0.45);
+    drawGameBox(ctx, m4Model([shipX, shipY - 0.01, shipZ + 0.24], [1.18, 0.06, 0.38]), wingColor, 0.22);
+    drawGameBox(ctx, m4Model([shipX, shipY + 0.03, shipZ - 0.56], [0.2, 0.12, 0.32]), shipColor, 0.55);
+    drawGameBox(ctx, m4Model([shipX - 0.22, shipY + 0.02, shipZ + 0.54], [0.11, 0.12, 0.16]), [1.0, 0.55, 0.18], 0.6);
+    drawGameBox(ctx, m4Model([shipX + 0.22, shipY + 0.02, shipZ + 0.54], [0.11, 0.12, 0.16]), [1.0, 0.55, 0.18], 0.6);
+
+    gl.useProgram(ctx.stars.prog);
+    gl.uniformMatrix4fv(ctx.stars.uViewProj, false, vp);
+    gl.uniform1f(ctx.stars.uTime, t);
+    gl.uniform1f(ctx.stars.uPixelRatio, ctx.dpr);
+    gl.bindBuffer(gl.ARRAY_BUFFER, ctx.starBuf);
+    gl.enableVertexAttribArray(ctx.stars.aPos);
+    gl.vertexAttribPointer(ctx.stars.aPos, 3, gl.FLOAT, false, 20, 0);
+    gl.enableVertexAttribArray(ctx.stars.aSize);
+    gl.vertexAttribPointer(ctx.stars.aSize, 1, gl.FLOAT, false, 20, 12);
+    gl.enableVertexAttribArray(ctx.stars.aTint);
+    gl.vertexAttribPointer(ctx.stars.aTint, 1, gl.FLOAT, false, 20, 16);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    gl.drawArrays(gl.POINTS, 0, ctx.starCount);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+
+    ctx.labels.forEach((label, i) => {
+      const point = projectPoint3D([GAME_LANES[i], 3.28, -6.0], vp, width, height);
+      if (!point) {
+        label.style.opacity = "0";
+        return;
+      }
+      let state = "idle";
+      if (s.locked) {
+        if (i === s.correctIndex) state = "correct";
+        else if (i === s.answerIndex) state = "wrong";
+        else state = "dim";
+      } else if (i === s.hoverLane) {
+        state = "hover";
+      }
+      label.className = "arena-label " + state;
+      label.style.transform = "translate(" + point.x.toFixed(1) + "px," + point.y.toFixed(1) + "px) translate(-50%, -50%)";
+      label.style.opacity = state === "dim" ? "0.25" : "1";
+    });
   }
 
   function escapeHtml(s) {

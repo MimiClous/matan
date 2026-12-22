@@ -3732,6 +3732,114 @@ button, input, textarea { font-family: inherit; }
   line-height: 1.6;
 }
 
+.game-arena {
+  position: relative;
+  height: clamp(230px, 36vh, 340px);
+  margin-bottom: 20px;
+  border: 2px solid var(--border);
+  background: #050708;
+  overflow: hidden;
+}
+.game-arena canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.game-arena.no-webgl canvas { display: none; }
+.game-arena.no-webgl::after {
+  content: "3D-арена недоступна в этом браузере";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.arena-top {
+  position: absolute;
+  z-index: 3;
+  top: 12px;
+  left: 14px;
+  right: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  pointer-events: none;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.arena-tag {
+  padding: 4px 7px;
+  border: 1px solid var(--accent);
+  background: #0a0a0a;
+  color: var(--accent);
+  font-weight: 600;
+}
+.arena-status {
+  padding: 4px 7px;
+  border: 1px solid var(--border);
+  background: #0a0a0a;
+  color: var(--text-soft);
+}
+.arena-labels {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+.arena-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 32px;
+  border: 2px solid var(--accent);
+  background: #0a0a0a;
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  transition: background 0.12s, color 0.12s, border-color 0.12s, opacity 0.12s;
+}
+.arena-label.hover,
+.arena-label.correct {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.arena-label.wrong {
+  border-color: #ff5d3a;
+  background: #2a100a;
+  color: #ff7a5c;
+}
+.arena-label.dim { opacity: 0.25; }
+.arena-scan {
+  position: absolute;
+  z-index: 1;
+  top: -5%;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--accent);
+  opacity: 0.18;
+  pointer-events: none;
+  animation: arena-scan 5s linear infinite;
+}
+@keyframes arena-scan {
+  from { top: -5%; }
+  to { top: 105%; }
+}
+
 .game-page > .game-hud { margin-bottom: 10px; }
 .game-hud {
   display: grid;
@@ -4082,6 +4190,7 @@ button, input, textarea { font-family: inherit; }
   }
   .game-start-grid { grid-template-columns: 1fr; }
   .game-hud { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .game-arena { height: 225px; }
   .game-stage { min-height: 0; padding: 18px; }
   .game-options { grid-template-columns: 1fr; }
   .game-result { padding: 22px 16px; }
