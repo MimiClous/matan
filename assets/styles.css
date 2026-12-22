@@ -3428,6 +3428,7 @@ button, input, textarea { font-family: inherit; }
   font-weight: 600;
   cursor: pointer;
 }
+.study-theorem .formula-inner { font-size: 14.5px; line-height: 1.7; }
 .study-formula.revealed { background: var(--accent-soft); }
 .study-formula.known { border-left-color: var(--accent); }
 .study-formula.known .formula-mask { color: var(--accent); }

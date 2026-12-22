@@ -1191,11 +1191,11 @@
     });
   }
 
-  function formulaStudyHtml(key, tex) {
+  function formulaStudyHtml(key, content, extraClass) {
     return (
-      '<div class="cheat-formula study-formula" data-formula-key="formula:' + escapeAttr(key) + '">' +
+      '<div class="cheat-formula study-formula' + (extraClass ? " " + extraClass : "") + '" data-formula-key="formula:' + escapeAttr(key) + '">' +
         '<div class="formula-body">' +
-          '<div class="formula-inner">' + tex + "</div>" +
+          '<div class="formula-inner">' + content + "</div>" +
           '<span class="study-mask formula-mask" aria-hidden="true">?</span>' +
         "</div>" +
         '<div class="formula-act">' +
@@ -1343,16 +1343,14 @@
           formulaStudyHtml("maclaurin-geometric-sqrt", "\\[ \\frac1{1-x}=1+x+x^2+\\dots,\\qquad \\sqrt{1+x}=1+\\frac x2-\\frac{x^2}{8}+\\frac{x^3}{16}+o(x^3) \\]") +
 
           '<h2>Теоремы о среднем</h2>' +
-          '<ul>' +
-            '<li><strong>Ферма:</strong> внутренняя точка экстремума дифференцируемой функции ⇒ \\(f\'(c)=0\\).</li>' +
-            '<li><strong>Ролль:</strong> \\(f\\) непрерывна на \\([a,b]\\), дифференцируема на \\((a,b)\\), \\(f(a)=f(b)\\) ⇒ \\(\\exists c:\\ f\'(c)=0\\).</li>' +
-            '<li><strong>Коши:</strong> \\(\\dfrac{f(b)-f(a)}{g(b)-g(a)}=\\dfrac{f\'(c)}{g\'(c)}\\), \\(g\'\\ne0\\).</li>' +
-            '<li><strong>Лагранж:</strong> \\(f(b)-f(a)=f\'(c)(b-a)\\).</li>' +
-            '<li><strong>Лопиталь:</strong> при \\(0/0\\) или \\(\\infty/\\infty\\): \\(\\lim\\dfrac fg=\\lim\\dfrac{f\'}{g\'}\\), если последний предел существует.</li>' +
-            '<li><strong>Тейлор (Пеано):</strong> \\(f(x)=\\sum\\limits_{k=0}^n\\dfrac{f^{(k)}(x_0)}{k!}(x-x_0)^k+o((x-x_0)^n)\\).</li>' +
-            '<li><strong>Остаток Лагранжа:</strong> \\(R_n=\\dfrac{f^{(n+1)}(\\xi)}{(n+1)!}(x-x_0)^{n+1}\\).</li>' +
-            '<li><strong>Выпуклость:</strong> \\(f\'\'>0\\) — вниз, \\(f\'\'<0\\) — вверх; перегиб — смена знака \\(f\'\'\\).</li>' +
-          "</ul>" +
+          formulaStudyHtml("theorem-fermat", '<strong>Ферма:</strong> внутренняя точка экстремума дифференцируемой функции ⇒ \\(f\'(c)=0\\).', "study-theorem") +
+          formulaStudyHtml("theorem-rolle", '<strong>Ролль:</strong> \\(f\\) непрерывна на \\([a,b]\\), дифференцируема на \\((a,b)\\), \\(f(a)=f(b)\\) ⇒ \\(\\exists c:\\ f\'(c)=0\\).', "study-theorem") +
+          formulaStudyHtml("theorem-cauchy", '<strong>Коши:</strong> \\(\\dfrac{f(b)-f(a)}{g(b)-g(a)}=\\dfrac{f\'(c)}{g\'(c)}\\), \\(g\'\\ne0\\).', "study-theorem") +
+          formulaStudyHtml("theorem-lagrange", '<strong>Лагранж:</strong> \\(f(b)-f(a)=f\'(c)(b-a)\\).', "study-theorem") +
+          formulaStudyHtml("theorem-lhopital", '<strong>Лопиталь:</strong> при \\(0/0\\) или \\(\\infty/\\infty\\): \\(\\lim\\dfrac fg=\\lim\\dfrac{f\'}{g\'}\\), если последний предел существует.', "study-theorem") +
+          formulaStudyHtml("theorem-taylor-peano", '<strong>Тейлор (Пеано):</strong> \\(f(x)=\\sum\\limits_{k=0}^n\\dfrac{f^{(k)}(x_0)}{k!}(x-x_0)^k+o((x-x_0)^n)\\).', "study-theorem") +
+          formulaStudyHtml("theorem-lagrange-remainder", '<strong>Остаток Лагранжа:</strong> \\(R_n=\\dfrac{f^{(n+1)}(\\xi)}{(n+1)!}(x-x_0)^{n+1}\\).', "study-theorem") +
+          formulaStudyHtml("theorem-convexity", '<strong>Выпуклость:</strong> \\(f\'\'>0\\) — вниз, \\(f\'\'<0\\) — вверх; перегиб — смена знака \\(f\'\'\\).', "study-theorem") +
           '<h2>Асимптоты</h2>' +
           formulaStudyHtml("asymptote-vertical", "\\[ x=a\\ \\text{— вертикальная, если } \\lim_{x\\to a\\pm0}f(x)=\\infty; \\]") +
           formulaStudyHtml("asymptote-oblique", "\\[ y=kx+b:\\quad k=\\lim_{x\\to\\pm\\infty}\\frac{f(x)}{x},\\qquad b=\\lim_{x\\to\\pm\\infty}(f(x)-kx). \\]") +
