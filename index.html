@@ -7,7 +7,7 @@
   <title>МатАнализ — подготовка к зачёту</title>
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="preload" href="assets/fonts/Monocraft-Regular.ttf" as="font" type="font/ttf" crossorigin>
-  <link rel="stylesheet" href="assets/styles.css?v=20261222-game3d">
+  <link rel="stylesheet" href="assets/styles.css?v=20261222-arena">
   <script>
     window.MathJax = {
       svg: { fontCache: "none" },
@@ -73,12 +73,14 @@
             <small>таблицы и формулы</small>
           </span>
         </a>
-        <a class="sandbox-link" id="gameLink" href="#/game">
-          <span class="sb-icon">GO</span>
-          <span class="sb-text">
-            <strong>Игра</strong>
-            <small>Matan Rush 3D · 60 секунд</small>
+        <a class="side-game" id="gameLink" href="#/game" aria-label="Matan Rush 3D — запустить игру">
+          <span class="sg-top">
+            <span class="sg-badge">3D &middot; WebGL</span>
+            <span class="sg-live"><i></i>live</span>
           </span>
+          <span class="sg-title">Matan <b>Rush</b></span>
+          <span class="sg-meta">60 секунд &middot; 3 жизни &middot; <span id="sideGameBest">рекорд —</span></span>
+          <span class="sg-cta">Запустить арену <i>&#8594;</i></span>
         </a>
         <div class="sidebar-progress">
           <div class="sp-head">
@@ -100,7 +102,7 @@
     </div>
   </div>
 
-  <script src="assets/course.js?v=20261222-game3d"></script>
-  <script src="assets/app.js?v=20261222-game3d"></script>
+  <script src="assets/course.js?v=20261222-arena"></script>
+  <script src="assets/app.js?v=20261222-arena"></script>
 </body>
 </html>

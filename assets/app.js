@@ -169,6 +169,8 @@
     if (topProgress) topProgress.textContent = pct + "%";
     if (sideProgressText) sideProgressText.textContent = done + " / " + totalLessons;
     if (sideProgressBar) sideProgressBar.style.width = pct + "%";
+    const sideGameBest = document.getElementById("sideGameBest");
+    if (sideGameBest) sideGameBest.textContent = gameRecord.best > 0 ? "рекорд " + gameRecord.best : "рекорд —";
 
     document.querySelectorAll(".nav-lesson").forEach((el) => {
       el.classList.toggle("done", completed.has(el.dataset.lessonId));
@@ -356,6 +358,48 @@
 
   /* ---------- home ---------- */
 
+  function homeGameSceneSvg() {
+    const rays = [-40, 0, 40, 80, 120, 160, 200, 240, 280, 320, 360]
+      .map((x) => '<line x1="160" y1="86" x2="' + x + '" y2="190"/>')
+      .join("");
+    const rows = [96, 104, 114, 127, 144, 166, 190]
+      .map((y) => '<line x1="0" y1="' + y + '" x2="320" y2="' + y + '"/>')
+      .join("");
+    const stars = [
+      [28, 36, 1.1], [58, 52, 0.7], [88, 28, 0.9], [121, 43, 0.6], [153, 31, 1.1],
+      [189, 47, 0.8], [224, 29, 1.0], [255, 44, 0.7], [286, 35, 1.2], [301, 58, 0.6],
+      [44, 68, 0.7], [271, 70, 0.8], [110, 58, 0.6], [205, 59, 0.7]
+    ].map((p) => '<circle cx="' + p[0] + '" cy="' + p[1] + '" r="' + p[2] + '"/>').join("");
+    const gates = [106, 142, 178, 214].map((cx, i) =>
+      '<g class="hg-gate' + (i === 1 ? " hot" : "") + '">' +
+        '<path d="M' + (cx - 12) + ' 108 V64 H' + (cx + 12) + ' V108"/>' +
+        '<rect x="' + (cx - 15) + '" y="108" width="30" height="3"/>' +
+        '<text x="' + cx + '" y="83" text-anchor="middle">0' + (i + 1) + "</text>" +
+      "</g>"
+    ).join("");
+    return (
+      '<svg class="hg-scene" viewBox="0 0 320 190" preserveAspectRatio="xMidYMid slice" role="img" aria-label="3D-арена Matan Rush: корабль летит к вратам">' +
+        '<rect width="320" height="190" fill="#050708"/>' +
+        '<g class="hg-stars">' + stars + "</g>" +
+        '<g class="hg-grid">' + rays + rows + "</g>" +
+        '<g class="hg-gates">' + gates + "</g>" +
+        '<g transform="translate(160 145)">' +
+          '<g class="hg-ship">' +
+            '<rect class="hg-flame" x="-2" y="3" width="4" height="8"/>' +
+            '<polygon class="hg-ship-body" points="0,-10 9,1 3,3 0,1 -3,3 -9,1"/>' +
+            '<polygon class="hg-ship-core" points="0,-7 3,-1 0,0 -3,-1"/>' +
+          "</g>" +
+        "</g>" +
+        '<g class="hg-hud">' +
+          '<text x="14" y="18">3D ARENA</text>' +
+          '<text x="306" y="18" text-anchor="end">60 SEC</text>' +
+          '<line x1="12" y1="27" x2="308" y2="27"/>' +
+          '<line class="hg-scanline" x1="14" y1="40" x2="306" y2="40"/>' +
+        "</g>" +
+      "</svg>"
+    );
+  }
+
   function renderHome() {
     currentLessonId = null;
     document.title = "МатАнализ — подготовка к зачёту";
@@ -394,8 +438,8 @@
 
     const lastLabel = lastItem && !completed.has(lastItem.lesson.id) ? lastItem.lesson.title : "";
     const gameBest = gameRecord.best > 0
-      ? "Рекорд: " + gameRecord.best + " очк."
-      : "Рекорда пока нет";
+      ? gameRecord.best + " очк."
+      : "пока нет";
 
     main.innerHTML =
       '<div class="page">' +
@@ -408,7 +452,7 @@
             '<a class="btn btn-primary" href="#/lesson/' + startItem.lesson.id + '">' +
               (done === 0 ? "Начать подготовку" : (done === totalLessons ? "Повторить всё" : "Продолжить")) +
             "</a>" +
-            '<a class="btn btn-ghost btn-game" href="#/game">Играть</a>' +
+            '<a class="btn btn-ghost btn-game" href="#/game">Matan Rush <span class="btn-game-tag">3D</span></a>' +
             '<a class="btn btn-ghost" href="#/tickets">Билеты</a>' +
             '<a class="btn btn-ghost" href="#/tasks">Задачник</a>' +
             '<a class="btn btn-ghost" href="#/cheatsheet">Шпаргалка</a>' +
@@ -426,13 +470,20 @@
 
         '<a class="home-game" href="#/game">' +
           '<div class="hg-copy">' +
-            '<span class="hg-kicker">3D-игра &middot; 60 секунд &middot; 3 жизни</span>' +
-            '<h2>Matan <span>Rush</span></h2>' +
-            "<p>Управляй кораблём на 3D-арене: выбирай врата с верным ответом, держи серию и не теряй жизни.</p>" +
+            '<div class="hg-topline">' +
+              '<span class="hg-kicker">Новое &middot; 3D WebGL</span>' +
+              '<span class="hg-live">арена онлайн</span>' +
+            "</div>" +
+            '<h2>Matan <span>Rush</span> <em class="hg-ver">3D</em></h2>' +
+            "<p>Лететь сквозь врата с верным ответом, держать серию и не растерять жизни за 60 секунд.</p>" +
+            '<div class="hg-chips">' +
+              '<span>4 режима</span><span>87 вопросов</span><span>3 жизни</span><span>серия &times;6</span>' +
+            "</div>" +
           "</div>" +
+          '<div class="hg-visual">' + homeGameSceneSvg() + "</div>" +
           '<div class="hg-side">' +
-            '<span class="hg-best">' + escapeHtml(gameBest) + "</span>" +
-            '<span class="btn btn-primary">Играть</span>' +
+            '<span class="hg-best"><span>рекорд</span><b>' + escapeHtml(gameBest) + "</b></span>" +
+            '<span class="btn btn-primary hg-play">Запустить <i>&#8594;</i></span>' +
           "</div>" +
         "</a>" +
 
