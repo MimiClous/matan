@@ -9,6 +9,7 @@
   const STORAGE_SOLVED = "matan.solved.v1";
   const STORAGE_TABLES = "matan.tables.v1";
   const STORAGE_LAST = "matan.last.v1";
+  const STORAGE_GAME = "matan.game.v1";
 
   const COURSE = window.MATAN_COURSE || [];
   const TASKS = window.MATAN_TASKS || [];
@@ -84,6 +85,7 @@
   let completed = loadSet(STORAGE_PROGRESS);
   let solvedTasks = loadSet(STORAGE_SOLVED);
   let knownTableRows = loadSet(STORAGE_TABLES);
+  let gameRecord = loadGameRecord();
   let storageWarned = false;
   const openModules = new Set();
   let currentLessonId = null;
@@ -103,6 +105,7 @@
   const tasksLink = document.getElementById("tasksLink");
   const tasksLinkMeta = document.getElementById("tasksLinkMeta");
   const cheatsheetLink = document.getElementById("cheatsheetLink");
+  const gameLink = document.getElementById("gameLink");
 
   function toast(text) {
     const old = document.querySelector(".toast");
@@ -346,7 +349,7 @@
 
   function clearActiveLinks() {
     document.querySelectorAll(".nav-lesson").forEach((el) => el.classList.remove("active"));
-    [ticketsLink, tasksLink, cheatsheetLink].forEach((el) => {
+    [ticketsLink, tasksLink, cheatsheetLink, gameLink].forEach((el) => {
       if (el) el.classList.remove("active");
     });
   }
@@ -390,6 +393,9 @@
     }).join("");
 
     const lastLabel = lastItem && !completed.has(lastItem.lesson.id) ? lastItem.lesson.title : "";
+    const gameBest = gameRecord.best > 0
+      ? "Рекорд: " + gameRecord.best + " очк."
+      : "Рекорда пока нет";
 
     main.innerHTML =
       '<div class="page">' +
@@ -402,6 +408,7 @@
             '<a class="btn btn-primary" href="#/lesson/' + startItem.lesson.id + '">' +
               (done === 0 ? "Начать подготовку" : (done === totalLessons ? "Повторить всё" : "Продолжить")) +
             "</a>" +
+            '<a class="btn btn-ghost btn-game" href="#/game">Играть</a>' +
             '<a class="btn btn-ghost" href="#/tickets">Билеты</a>' +
             '<a class="btn btn-ghost" href="#/tasks">Задачник</a>' +
             '<a class="btn btn-ghost" href="#/cheatsheet">Шпаргалка</a>' +
@@ -416,6 +423,18 @@
           '<div class="stat"><div class="stat-value">' + totalProof + "</div><div class=\"stat-label\">с доказательством</div></div>" +
           '<div class="stat"><div class="stat-value">' + pct + "<small>%</small></div><div class=\"stat-label\">прогресс</div></div>" +
         "</div>" +
+
+        '<a class="home-game" href="#/game">' +
+          '<div class="hg-copy">' +
+            '<span class="hg-kicker">Мини-игра &middot; 60 секунд &middot; 3 жизни</span>' +
+            '<h2>Matan <span>Rush</span></h2>' +
+            "<p>Формулы, теория и задачи на скорость. Держи серию, не теряй жизни и установи рекорд.</p>" +
+          "</div>" +
+          '<div class="hg-side">' +
+            '<span class="hg-best">' + escapeHtml(gameBest) + "</span>" +
+            '<span class="btn btn-primary">Играть</span>' +
+          "</div>" +
+        "</a>" +
 
         '<h2 class="section-title" id="program">Программа подготовки <span>' + COURSE.length + " разделов &middot; " + totalLessons + " вопросов</span></h2>" +
         '<div class="modules-grid">' + cards + "</div>" +
@@ -497,7 +516,7 @@
     if (completeBtn) completeBtn.addEventListener("click", () => toggleComplete(lesson.id));
 
     setActiveNav(lesson.id);
-    [ticketsLink, tasksLink, cheatsheetLink].forEach((el) => {
+    [ticketsLink, tasksLink, cheatsheetLink, gameLink].forEach((el) => {
       if (el) el.classList.remove("active");
     });
     updateProgressUI();
@@ -1366,6 +1385,519 @@
     typesetMath(main);
   }
 
+  /* ---------- game ---------- */
+
+  const GAME_DURATION = 60;
+  const GAME_LIVES = 3;
+  const GAME_MODES = [
+    { id: "mix", code: "MIX", title: "Микс", desc: "Формулы, теория и задачи вперемешку — максимальный вызов." },
+    { id: "formulas", code: "FX", title: "Формулы", desc: "Таблицы производных и интегралов: найди правильный результат." },
+    { id: "theory", code: "TH", title: "Теория", desc: "Определения, свойства и ключевые теоремы курса." },
+    { id: "tasks", code: "TT", title: "Задачи", desc: "Практические задачи с расчётами и пределами." }
+  ];
+  const gamePoolCache = {};
+  let gameState = null;
+
+  function questionCountLabel(n) {
+    const mod10 = n % 10;
+    const mod100 = n % 100;
+    return n + (mod10 === 1 && mod100 !== 11 ? " вопрос" : " вопросов");
+  }
+
+  function defaultGameRecord() {
+    return { best: 0, games: 0, bestStreak: 0, totalCorrect: 0, totalAnswered: 0 };
+  }
+
+  function loadGameRecord() {
+    const record = defaultGameRecord();
+    try {
+      const raw = safeGet(STORAGE_GAME);
+      const saved = raw ? JSON.parse(raw) : null;
+      if (saved && typeof saved === "object") {
+        record.best = Number(saved.best) || 0;
+        record.games = Number(saved.games) || 0;
+        record.bestStreak = Number(saved.bestStreak) || 0;
+        record.totalCorrect = Number(saved.totalCorrect) || 0;
+        record.totalAnswered = Number(saved.totalAnswered) || 0;
+      }
+    } catch (e) { /* ignore */ }
+    return record;
+  }
+
+  function saveGameRecord() {
+    if (!safeSet(STORAGE_GAME, JSON.stringify(gameRecord))) warnStorage();
+  }
+
+  function shuffleArray(arr) {
+    const copy = arr.slice();
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = copy[i];
+      copy[i] = copy[j];
+      copy[j] = tmp;
+    }
+    return copy;
+  }
+
+  function formulaGameQuestion(prompt, correctTex, allTex, category) {
+    const correct = "\\(" + correctTex + "\\)";
+    const others = shuffleArray(Array.from(new Set(allTex.filter((tex) => tex !== correctTex))))
+      .slice(0, 3)
+      .map((tex) => "\\(" + tex + "\\)");
+    const options = shuffleArray([correct].concat(others));
+    return {
+      prompt: prompt,
+      options: options,
+      answer: options.indexOf(correct),
+      explain: "Правило из таблицы " + (category === "Формулы · интегралы" ? "интегралов." : "производных."),
+      category: category
+    };
+  }
+
+  function gamePoolFor(mode) {
+    if (gamePoolCache[mode]) return gamePoolCache[mode];
+    const pool = [];
+
+    if (mode === "mix" || mode === "formulas") {
+      const derivAnswers = STUDY_TABLES.derivatives.rows.map((row) => row.a);
+      STUDY_TABLES.derivatives.rows.forEach((row) => {
+        pool.push(formulaGameQuestion(
+          "Чему равна производная функции \\(" + row.q + "\\)?",
+          row.a,
+          derivAnswers,
+          "Формулы · производные"
+        ));
+      });
+      const integralAnswers = STUDY_TABLES.integrals.rows.map((row) => row.a);
+      STUDY_TABLES.integrals.rows.forEach((row) => {
+        pool.push(formulaGameQuestion(
+          "Чему равен неопределённый интеграл \\(" + row.q + "\\)?",
+          row.a,
+          integralAnswers,
+          "Формулы · интегралы"
+        ));
+      });
+    }
+
+    if (mode === "mix" || mode === "theory") {
+      flat.forEach((item) => {
+        (item.lesson.quiz || []).forEach((q) => {
+          if (!q.options || q.options.length < 2 || q.answer < 0 || q.answer >= q.options.length) return;
+          pool.push({
+            prompt: escapeHtml(q.q),
+            options: q.options.map((option) => escapeHtml(option)),
+            answer: q.answer,
+            explain: q.explain || "",
+            category: "Теория · " + item.mod.title
+          });
+        });
+      });
+    }
+
+    if (mode === "mix" || mode === "tasks") {
+      TASKS.forEach((task) => {
+        if (!task.options || task.options.length < 2 || task.answer < 0 || task.answer >= task.options.length) return;
+        pool.push({
+          prompt: task.prompt,
+          options: task.options.map((option) => escapeHtml(option)),
+          answer: task.answer,
+          explain: task.explain || "",
+          category: "Задача · " + task.topic
+        });
+      });
+    }
+
+    gamePoolCache[mode] = pool;
+    return pool;
+  }
+
+  function prepareGamePool(mode) {
+    return shuffleArray(gamePoolFor(mode)).map((raw) => {
+      const order = shuffleArray(raw.options.map((_, i) => i));
+      return {
+        prompt: raw.prompt,
+        options: order.map((i) => raw.options[i]),
+        correct: order.indexOf(raw.answer),
+        explain: raw.explain,
+        category: raw.category
+      };
+    });
+  }
+
+  function leaveGame() {
+    if (!gameState) return;
+    if (gameState.timerId) clearInterval(gameState.timerId);
+    if (gameState.nextId) clearTimeout(gameState.nextId);
+    gameState = null;
+  }
+
+  function renderGame() {
+    currentLessonId = null;
+    leaveGame();
+    document.title = "Matan Rush — МатАнализ";
+    window.scrollTo({ top: 0 });
+
+    const counts = {};
+    GAME_MODES.forEach((mode) => { counts[mode.id] = gamePoolFor(mode.id).length; });
+    const record = gameRecord;
+    const modeCards = GAME_MODES.map((mode, index) =>
+      '<button type="button" class="game-mode" data-game-mode="' + mode.id + '">' +
+        '<span class="gm-top">' +
+          '<span class="gm-code">' + mode.code + "</span>" +
+          '<span class="gm-count">' + questionCountLabel(counts[mode.id]) + "</span>" +
+        "</span>" +
+        "<strong>" + mode.title + "</strong>" +
+        "<p>" + mode.desc + "</p>" +
+        '<span class="gm-go">Играть <span aria-hidden="true">&#8594;</span></span>' +
+      "</button>"
+    ).join("");
+
+    main.innerHTML =
+      '<div class="page game-page">' +
+        '<nav class="breadcrumbs" aria-label="Хлебные крошки"><a href="#/">Курс</a><span class="sep">/</span><span>Игра</span></nav>' +
+        '<header class="lesson-head game-head">' +
+          '<span class="lesson-kicker">Мини-игра &middot; Matan Rush</span>' +
+          '<h1 class="lesson-title">Matan <span class="accent">Rush</span></h1>' +
+          '<div class="lesson-meta"><span>60 секунд</span><span>3 жизни</span><span>серия увеличивает счёт</span></div>' +
+        "</header>" +
+
+        '<div class="game-start-grid">' +
+          '<div class="game-rules">' +
+            '<div class="game-rule"><span class="gr-n">01</span><div><strong>Выбери ответ</strong><p>Четыре варианта: нажми на подходящий или используй клавиши 1–4.</p></div></div>' +
+            '<div class="game-rule"><span class="gr-n">02</span><div><strong>Держи серию</strong><p>Каждый верный ответ добавляет очки, а серия подряд увеличивает награду.</p></div></div>' +
+            '<div class="game-rule"><span class="gr-n">03</span><div><strong>Не теряй жизни</strong><p>Ошибка снимает одну жизнь. Три ошибки или ноль на таймере — финиш.</p></div></div>' +
+          "</div>" +
+          '<div class="game-record-card">' +
+            '<span class="grc-label">Личный рекорд</span>' +
+            '<strong id="gameBest">' + record.best + "</strong>" +
+            '<span class="grc-unit">очков</span>' +
+            '<div class="grc-stats"><span>Игр: ' + record.games + "</span><span>Лучшая серия: x" + record.bestStreak + "</span></div>" +
+          "</div>" +
+        "</div>" +
+
+        '<h2 class="section-title">Выбери режим <span>' + GAME_MODES.length + ' режима &middot; ' + questionCountLabel(gamePoolFor("mix").length) + " в миксе</span></h2>" +
+        '<div class="game-modes">' + modeCards + "</div>" +
+        '<p class="game-hint">Совет: перед стартом можно повторить формулы в <a href="#/cheatsheet">шпаргалке</a>. Рекорд сохраняется в браузере.</p>' +
+      "</div>";
+
+    clearActiveLinks();
+    if (gameLink) gameLink.classList.add("active");
+    updateProgressUI();
+    closeMobile();
+    main.querySelectorAll("[data-game-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => startGame(btn.dataset.gameMode));
+    });
+  }
+
+  function startGame(mode) {
+    leaveGame();
+    const pool = prepareGamePool(mode);
+    if (!pool.length) {
+      toast("В этом режиме пока нет вопросов");
+      return;
+    }
+    gameState = {
+      mode: mode,
+      pool: pool,
+      idx: 0,
+      score: 0,
+      lives: GAME_LIVES,
+      streak: 0,
+      bestStreak: 0,
+      correct: 0,
+      total: 0,
+      mistakes: [],
+      timeLeft: GAME_DURATION,
+      ended: false,
+      locked: false,
+      lastTick: Date.now(),
+      timerId: null,
+      nextId: null
+    };
+    renderGamePlay();
+    updateGameHud();
+    gameState.timerId = setInterval(gameTick, 100);
+  }
+
+  function renderGamePlay() {
+    const s = gameState;
+    if (!s) return;
+    document.title = "Игра — Matan Rush";
+    window.scrollTo({ top: 0 });
+
+    main.innerHTML =
+      '<div class="page game-page">' +
+        '<div class="game-hud">' +
+          '<div class="game-hud-cell game-timer"><span>Время</span><strong id="gameTime">' + GAME_DURATION + "</strong></div>" +
+          '<div class="game-hud-cell"><span>Счёт</span><strong id="gameScore">0</strong></div>' +
+          '<div class="game-hud-cell"><span>Серия</span><strong id="gameStreak">x0</strong></div>' +
+          '<div class="game-hud-cell"><span>Жизни</span><strong id="gameLives" class="game-lives"></strong></div>' +
+        "</div>" +
+        '<div class="game-timebar"><i id="gameTimeFill"></i></div>' +
+        '<section class="game-stage" id="gameStage">' +
+          '<div class="game-qmeta"><span id="gameCategory"></span><span id="gameProgress"></span></div>' +
+          '<div class="game-question" id="gameQuestion"></div>' +
+          '<div class="game-options" id="gameOptions"></div>' +
+          '<div class="game-feedback" id="gameFeedback" aria-live="polite"></div>' +
+        "</section>" +
+        '<div class="game-foot">' +
+          '<button type="button" class="btn btn-ghost" id="gameQuit">Завершить игру</button>' +
+          '<a class="btn btn-ghost" href="#/cheatsheet">Шпаргалка</a>' +
+        "</div>" +
+      "</div>";
+
+    clearActiveLinks();
+    if (gameLink) gameLink.classList.add("active");
+    updateProgressUI();
+    closeMobile();
+
+    const optionsEl = document.getElementById("gameOptions");
+    if (optionsEl) {
+      optionsEl.addEventListener("click", (event) => {
+        const btn = event.target.closest(".game-option");
+        if (!btn) return;
+        answerGame(Number(btn.dataset.gameAnswer));
+      });
+    }
+    const quitBtn = document.getElementById("gameQuit");
+    if (quitBtn) {
+      quitBtn.addEventListener("click", () => {
+        leaveGame();
+        renderGame();
+      });
+    }
+    renderGameQuestion();
+  }
+
+  function renderGameQuestion() {
+    const s = gameState;
+    if (!s || s.ended) return;
+    const q = s.pool[s.idx];
+    if (!q) {
+      endGame("pool");
+      return;
+    }
+
+    const category = document.getElementById("gameCategory");
+    const progress = document.getElementById("gameProgress");
+    const question = document.getElementById("gameQuestion");
+    const options = document.getElementById("gameOptions");
+    const feedback = document.getElementById("gameFeedback");
+    if (!question || !options) return;
+
+    if (category) category.textContent = q.category;
+    if (progress) progress.textContent = "Вопрос " + (s.idx + 1);
+    if (feedback) {
+      feedback.className = "game-feedback";
+      feedback.innerHTML = "";
+    }
+    question.innerHTML = q.prompt;
+    options.innerHTML = q.options.map((option, index) =>
+      '<button type="button" class="game-option" data-game-answer="' + index + '">' +
+        '<span class="go-key">' + (index + 1) + "</span>" +
+        '<span class="go-text">' + option + "</span>" +
+      "</button>"
+    ).join("");
+    updateGameHud();
+    typesetMath(document.getElementById("gameStage"));
+  }
+
+  function updateGameHud() {
+    const s = gameState;
+    if (!s) return;
+    const timeEl = document.getElementById("gameTime");
+    const scoreEl = document.getElementById("gameScore");
+    const streakEl = document.getElementById("gameStreak");
+    const livesEl = document.getElementById("gameLives");
+    const fillEl = document.getElementById("gameTimeFill");
+    const timerBox = document.querySelector(".game-timer");
+    if (timeEl) timeEl.textContent = String(Math.ceil(Math.max(0, s.timeLeft)));
+    if (scoreEl) scoreEl.textContent = String(s.score);
+    if (streakEl) streakEl.textContent = "x" + s.streak;
+    if (livesEl) {
+      let html = "";
+      for (let i = 0; i < GAME_LIVES; i++) {
+        html += '<span class="game-life' + (i < s.lives ? "" : " lost") + '"></span>';
+      }
+      livesEl.innerHTML = html;
+    }
+    if (fillEl) {
+      fillEl.style.width = Math.max(0, Math.min(100, (s.timeLeft / GAME_DURATION) * 100)) + "%";
+    }
+    if (timerBox) timerBox.classList.toggle("danger", s.timeLeft <= 10);
+  }
+
+  function gameTick() {
+    const s = gameState;
+    if (!s || s.ended) return;
+    const now = Date.now();
+    if (!s.locked) {
+      s.timeLeft = Math.max(0, s.timeLeft - (now - s.lastTick) / 1000);
+    }
+    s.lastTick = now;
+    updateGameHud();
+    if (s.timeLeft <= 0 && !s.locked) endGame("time");
+  }
+
+  function answerGame(index) {
+    const s = gameState;
+    if (!s || s.ended || s.locked) return;
+    const q = s.pool[s.idx];
+    if (!q || index < 0 || index >= q.options.length) return;
+    s.locked = true;
+    const correct = index === q.correct;
+    let gain = 0;
+    s.total++;
+    if (correct) {
+      s.correct++;
+      s.streak++;
+      if (s.streak > s.bestStreak) s.bestStreak = s.streak;
+      gain = 100 + Math.min(s.streak - 1, 5) * 20;
+      s.score += gain;
+    } else {
+      s.streak = 0;
+      s.lives = Math.max(0, s.lives - 1);
+      s.mistakes.push({
+        prompt: q.prompt,
+        chosen: q.options[index],
+        correct: q.options[q.correct],
+        explain: q.explain || "",
+        category: q.category
+      });
+    }
+
+    const optionsEl = document.getElementById("gameOptions");
+    const buttons = optionsEl ? Array.from(optionsEl.querySelectorAll(".game-option")) : [];
+    buttons.forEach((btn, i) => {
+      btn.disabled = true;
+      if (i === q.correct) btn.classList.add("correct");
+      if (i === index && !correct) btn.classList.add("wrong");
+    });
+
+    const feedback = document.getElementById("gameFeedback");
+    if (feedback) {
+      feedback.className = "game-feedback show " + (correct ? "ok" : "bad");
+      feedback.innerHTML = "<strong>" + (correct ? "Верно! +" + gain : "Неверно") + "</strong>" +
+        (q.explain ? '<div class="game-explain">' + escapeHtml(q.explain) + "</div>" : "");
+    }
+    updateGameHud();
+
+    if (s.lives <= 0) {
+      s.nextId = setTimeout(() => endGame("lives"), 1100);
+      return;
+    }
+
+    s.nextId = setTimeout(() => {
+      s.nextId = null;
+      if (!gameState || gameState !== s || s.ended) return;
+      s.idx++;
+      if (s.idx >= s.pool.length) {
+        endGame("pool");
+        return;
+      }
+      s.locked = false;
+      s.lastTick = Date.now();
+      renderGameQuestion();
+    }, correct ? 800 : 1100);
+  }
+
+  function endGame(reason) {
+    const s = gameState;
+    if (!s || s.ended) return;
+    s.ended = true;
+    if (s.timerId) {
+      clearInterval(s.timerId);
+      s.timerId = null;
+    }
+    if (s.nextId) {
+      clearTimeout(s.nextId);
+      s.nextId = null;
+    }
+    const isRecord = s.score > gameRecord.best;
+    gameRecord.games = (gameRecord.games || 0) + 1;
+    gameRecord.totalAnswered = (gameRecord.totalAnswered || 0) + s.total;
+    gameRecord.totalCorrect = (gameRecord.totalCorrect || 0) + s.correct;
+    if (s.bestStreak > gameRecord.bestStreak) gameRecord.bestStreak = s.bestStreak;
+    if (isRecord) gameRecord.best = s.score;
+    saveGameRecord();
+    renderGameResult(s, reason, isRecord);
+  }
+
+  function renderGameResult(s, reason, isRecord) {
+    const accuracy = s.total ? Math.round((s.correct / s.total) * 100) : 0;
+    const reasonText = reason === "lives"
+      ? "Жизни закончились"
+      : (reason === "pool" ? "Все вопросы пройдены" : "Время вышло");
+    const mistakesHtml = s.mistakes.length
+      ? s.mistakes.slice(0, 8).map((m) =>
+          '<div class="game-mistake">' +
+            '<div class="game-mistake-q">' + m.prompt + "</div>" +
+            '<div class="game-mistake-row"><span class="gml bad">Твой ответ</span><span class="gmv">' + m.chosen + "</span></div>" +
+            '<div class="game-mistake-row"><span class="gml ok">Верно</span><span class="gmv">' + m.correct + "</span></div>" +
+            (m.explain ? '<p class="game-mistake-explain">' + escapeHtml(m.explain) + "</p>" : "") +
+          "</div>"
+        ).join("")
+      : '<p class="game-perfect">Ошибок нет — чистая победа.</p>';
+    const moreMistakes = s.mistakes.length > 8
+      ? '<p class="game-more-mistakes">И ещё ' + (s.mistakes.length - 8) + " ошибок в этой попытке.</p>"
+      : "";
+
+    document.title = "Результат — Matan Rush";
+    window.scrollTo({ top: 0 });
+
+    main.innerHTML =
+      '<div class="page game-page">' +
+        '<nav class="breadcrumbs" aria-label="Хлебные крошки"><a href="#/">Курс</a><span class="sep">/</span><a href="#/game" data-game-home>Игра</a><span class="sep">/</span><span>Результат</span></nav>' +
+        '<section class="game-result">' +
+          '<span class="lesson-kicker">Финиш &middot; ' + reasonText + "</span>" +
+          "<h1 class=\"lesson-title\">" + (isRecord ? "Новый рекорд!" : "Игра окончена") + "</h1>" +
+          (isRecord ? '<p class="game-record-note">Лучший результат обновлён.</p>' : "") +
+          '<div class="game-result-score"><strong id="gameFinalScore">' + s.score + '</strong><span>очков</span></div>' +
+          '<div class="game-result-stats">' +
+            '<div><span>Верно</span><strong>' + s.correct + " / " + s.total + "</strong></div>" +
+            '<div><span>Точность</span><strong>' + accuracy + "%</strong></div>" +
+            '<div><span>Лучшая серия</span><strong>x' + s.bestStreak + "</strong></div>" +
+            '<div><span>Рекорд</span><strong>' + gameRecord.best + "</strong></div>" +
+          "</div>" +
+          '<div class="game-result-actions">' +
+            '<button type="button" class="btn btn-primary" data-game-again="' + escapeAttr(s.mode) + '">Играть снова</button>' +
+            '<button type="button" class="btn btn-ghost" data-game-menu>Другая категория</button>' +
+            '<a class="btn btn-ghost" href="#/cheatsheet">Шпаргалка</a>' +
+          "</div>" +
+        "</section>" +
+        '<section class="game-review">' +
+          '<h2 class="section-title">Разбор ошибок <span>' + s.mistakes.length + "</span></h2>" +
+          '<div class="game-mistakes">' + mistakesHtml + "</div>" +
+          moreMistakes +
+        "</section>" +
+      "</div>";
+
+    clearActiveLinks();
+    if (gameLink) gameLink.classList.add("active");
+    updateProgressUI();
+    closeMobile();
+    typesetMath(main);
+
+    main.querySelectorAll("[data-game-again]").forEach((btn) => {
+      btn.addEventListener("click", () => startGame(btn.dataset.gameAgain));
+    });
+    const menuBtn = main.querySelector("[data-game-menu]");
+    if (menuBtn) {
+      menuBtn.addEventListener("click", () => {
+        leaveGame();
+        renderGame();
+      });
+    }
+    const homeLink = main.querySelector("[data-game-home]");
+    if (homeLink) {
+      homeLink.addEventListener("click", (event) => {
+        event.preventDefault();
+        leaveGame();
+        renderGame();
+      });
+    }
+  }
+
   function escapeHtml(s) {
     return String(s == null ? "" : s)
       .replace(/&/g, "&amp;")
@@ -1381,6 +1913,11 @@
 
   function route() {
     const hash = location.hash || "#/";
+    if (hash !== "#/game") leaveGame();
+    if (hash === "#/game") {
+      renderGame();
+      return;
+    }
     if (hash === "#/tickets") {
       renderTickets();
       return;
@@ -1429,20 +1966,23 @@
   /* ---------- reset ---------- */
 
   resetBtn.addEventListener("click", () => {
-    if (!completed.size && !solvedTasks.size && !knownTableRows.size) {
+    if (!completed.size && !solvedTasks.size && !knownTableRows.size && !gameRecord.games) {
       toast("Прогресс и так пуст");
       return;
     }
-    if (!window.confirm("Сбросить прогресс подготовки, решённые задачи и выученные формулы?")) return;
+    if (!window.confirm("Сбросить весь прогресс, решённые задачи, выученные формулы и рекорд игры?")) return;
     completed = new Set();
     solvedTasks = new Set();
     knownTableRows = new Set();
+    gameRecord = defaultGameRecord();
     saveProgress();
     saveSolved();
     saveTableProgress();
     try {
       localStorage.removeItem(STORAGE_LAST);
+      localStorage.removeItem(STORAGE_GAME);
     } catch (e) { /* ignore */ }
+    leaveGame();
     currentTicketIndex = null;
     route();
     toast("Прогресс сброшен");
@@ -1452,6 +1992,17 @@
 
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") closeMobile();
+    if (location.hash === "#/game" && gameState && !gameState.ended && !gameState.locked) {
+      const tag = (document.activeElement && document.activeElement.tagName) || "";
+      if (tag !== "INPUT" && tag !== "TEXTAREA") {
+        const index = Number(event.key) - 1;
+        if (event.key >= "1" && event.key <= "4" && index >= 0) {
+          event.preventDefault();
+          answerGame(index);
+          return;
+        }
+      }
+    }
     if (event.key === "/" && document.activeElement !== searchInput) {
       const tag = (document.activeElement && document.activeElement.tagName) || "";
       if (tag !== "INPUT" && tag !== "TEXTAREA") {
@@ -1462,6 +2013,16 @@
   });
 
   window.addEventListener("hashchange", route);
+
+  if (gameLink) {
+    gameLink.addEventListener("click", (event) => {
+      if (location.hash === "#/game") {
+        event.preventDefault();
+        leaveGame();
+        renderGame();
+      }
+    });
+  }
 
   /* ---------- boot ---------- */
 
