@@ -64,6 +64,19 @@
         { id: "diff-sq", q: String.raw`\displaystyle\int\frac{dx}{x^2-a^2}`, a: String.raw`\dfrac1{2a}\ln\left|\dfrac{x-a}{x+a}\right|+C` },
         { id: "root-sq", q: String.raw`\displaystyle\int\frac{dx}{\sqrt{x^2\pm a^2}}`, a: String.raw`\ln\left|x+\sqrt{x^2\pm a^2}\right|+C` }
       ]
+    },
+    taylor: {
+      headers: ["Функция", "Разложение"],
+      rows: [
+        { id: "exp", q: String.raw`e^x`, a: String.raw`1+x+\frac{x^2}{2!}+\dots+\frac{x^n}{n!}+o(x^n)` },
+        { id: "sin", q: String.raw`\sin x`, a: String.raw`x-\frac{x^3}{3!}+\frac{x^5}{5!}-\dots+(-1)^n\frac{x^{2n+1}}{(2n+1)!}+o(x^{2n+2})` },
+        { id: "cos", q: String.raw`\cos x`, a: String.raw`1-\frac{x^2}{2!}+\frac{x^4}{4!}-\dots+(-1)^n\frac{x^{2n}}{(2n)!}+o(x^{2n+1})` },
+        { id: "ln", q: String.raw`\ln(1+x)`, a: String.raw`x-\frac{x^2}{2}+\frac{x^3}{3}-\dots+(-1)^{n-1}\frac{x^n}{n}+o(x^n)` },
+        { id: "binomial", q: String.raw`(1+x)^\alpha`, a: String.raw`1+\alpha x+\frac{\alpha(\alpha-1)}{2!}x^2+\dots+\frac{\alpha(\alpha-1)\cdots(\alpha-n+1)}{n!}x^n+o(x^n)` },
+        { id: "geom-minus", q: String.raw`\frac{1}{1-x}`, a: String.raw`1+x+x^2+\dots+x^n+o(x^n)` },
+        { id: "geom-plus", q: String.raw`\frac{1}{1+x}`, a: String.raw`1-x+x^2-\dots+(-1)^nx^n+o(x^n)` },
+        { id: "sqrt", q: String.raw`\sqrt{1+x}`, a: String.raw`1+\frac{x}{2}-\frac{x^2}{8}+\frac{x^3}{16}+o(x^3)` }
+      ]
     }
   };
 
@@ -540,11 +553,23 @@
 
   /* ---------- lesson ---------- */
 
+  function wrapTheoryTables(root) {
+    if (!root) return;
+    root.querySelectorAll("table").forEach((table) => {
+      if (table.closest(".table-scroll, .study-table-wrap")) return;
+      const wrap = document.createElement("div");
+      wrap.className = "table-scroll";
+      table.parentNode.insertBefore(wrap, table);
+      wrap.appendChild(table);
+    });
+  }
+
   function renderLesson(item) {
     const { mod, lesson } = item;
     currentLessonId = lesson.id;
     safeSet(STORAGE_LAST, lesson.id);
     document.title = lesson.title + " — МатАнализ";
+    resetAnkiRuntime();
 
     const isDone = completed.has(lesson.id);
     const prev = flat[item.index - 1];
@@ -570,6 +595,7 @@
         "</header>" +
 
         '<article class="theory">' + (lesson.theory || "") + "</article>" +
+        (lesson.ankiDeck ? ankiPanelHtml(lesson.ankiDeck) : "") +
         '<div data-quiz-slot></div>' +
 
         '<footer class="lesson-footer">' +
@@ -585,11 +611,13 @@
         "</footer>" +
       "</div>";
 
+    wrapTheoryTables(main);
     const quiz = buildQuiz(lesson);
     if (quiz) {
       const slot = main.querySelector("[data-quiz-slot]");
       if (slot) slot.appendChild(quiz);
     }
+    if (lesson.ankiDeck) bindAnki(lesson.ankiDeck);
 
     const completeBtn = main.querySelector("[data-complete]");
     if (completeBtn) completeBtn.addEventListener("click", () => toggleComplete(lesson.id));
@@ -933,6 +961,7 @@
       holder.className = "theory";
       holder.innerHTML = lesson.theory || "";
       holder.querySelectorAll("details").forEach((d) => { d.open = true; });
+      wrapTheoryTables(holder);
       answer.appendChild(holder);
       answer.classList.add("show");
       btn.textContent = "Скрыть доказательство";
@@ -1306,15 +1335,33 @@
   const ANKI_DECKS = [
     { id: "derivatives", code: "D", title: "Производные" },
     { id: "integrals", code: "I", title: "Интегралы" },
+    { id: "taylor", code: "T", title: "Тейлор" },
     { id: "tables", code: "ALL", title: "Все таблицы" }
   ];
-  const ANKI_KIND_TITLES = { derivatives: "Производные", integrals: "Интегралы" };
+  const ANKI_KIND_TITLES = { derivatives: "Производные", integrals: "Интегралы", taylor: "Тейлор" };
   const ANKI_STATE_LABELS = { "new": "Новая", learn: "Изучается", review: "Повторение", relearn: "Переучивание" };
   let ankiDeckId = "derivatives";
   let ankiCurrentKey = null;
   let ankiRevealed = false;
   let ankiRenderedKey = null;
   let ankiRefreshTimer = null;
+
+  function resetAnkiRuntime() {
+    if (ankiRefreshTimer) {
+      clearTimeout(ankiRefreshTimer);
+      ankiRefreshTimer = null;
+    }
+    ankiCurrentKey = null;
+    ankiRenderedKey = null;
+    ankiRevealed = false;
+  }
+
+  function ankiPanelInView() {
+    const panel = document.getElementById("ankiPanel");
+    if (!panel) return false;
+    const rect = panel.getBoundingClientRect();
+    return rect.top < window.innerHeight - 80 && rect.bottom > 80;
+  }
 
   function ankiCountLabel(n, one, few, many) {
     const mod10 = n % 10;
@@ -1334,7 +1381,7 @@
   }
 
   function ankiDeckCards(deckId) {
-    const kinds = deckId === "tables" ? ["derivatives", "integrals"] : [deckId];
+    const kinds = deckId === "tables" ? ["derivatives", "integrals", "taylor"] : [deckId];
     const cards = [];
     kinds.forEach((kind) => {
       const spec = STUDY_TABLES[kind];
@@ -1535,16 +1582,44 @@
     ).join("");
   }
 
-  function ankiPanelHtml() {
+  function isAnkiLessonDeck(deckId) {
+    return deckId === "derivatives" || deckId === "integrals" || deckId === "taylor";
+  }
+
+  function ankiPanelHtml(lessonDeck) {
+    const fixed = isAnkiLessonDeck(lessonDeck);
+    const copy = fixed
+      ? {
+          derivatives: {
+            kicker: "Anki-повторение · таблица производных",
+            title: "Карточки производных",
+            text: "Закрепи таблицу сразу после теории: вспомни производную, открой ответ и оцени себя. Оценки ставят следующий показ по интервалам, как в Anki; прогресс синхронизируется со шпаргалкой."
+          },
+          integrals: {
+            kicker: "Anki-повторение · таблица интегралов",
+            title: "Карточки интегралов",
+            text: "Закрепи таблицу сразу после теории: вспомни интеграл, открой ответ и оцени себя. Оценки ставят следующий показ по интервалам, как в Anki; прогресс синхронизируется со шпаргалкой."
+          },
+          taylor: {
+            kicker: "Anki-повторение · Тейлор и Маклорен",
+            title: "Карточки Тейлора",
+            text: "Закрепи разложения сразу после теории: вспомни формулу, открой ответ и оцени себя. Маклорен — частный случай Тейлора при&nbsp;x₀&nbsp;=&nbsp;0; прогресс синхронизируется со шпаргалкой."
+          }
+        }[lessonDeck]
+      : {
+          kicker: "Anki-режим · интервальное повторение",
+          title: "Карточки таблиц",
+          text: "Вспомни ответ, открой карточку и оцени себя. «Снова», «Трудно», «Хорошо» и «Легко» ставят следующий показ по расписанию — как в Anki."
+        };
     return (
-      '<section class="anki-panel" id="ankiPanel" aria-labelledby="ankiTitle">' +
-        '<div class="anki-head">' +
+      '<section class="anki-panel' + (fixed ? " anki-panel-lesson" : "") + '" id="ankiPanel" aria-labelledby="ankiTitle">' +
+        '<div class="anki-head' + (fixed ? " anki-head-single" : "") + '">' +
           '<div class="anki-copy">' +
-            '<span class="lesson-kicker">Anki-режим &middot; интервальное повторение</span>' +
-            '<h2 id="ankiTitle">Карточки таблиц</h2>' +
-            '<p>Вспомни ответ, открой карточку и оцени себя. «Снова», «Трудно», «Хорошо» и «Легко» ставят следующий показ по расписанию — как в Anki.</p>' +
+            '<span class="lesson-kicker">' + copy.kicker + "</span>" +
+            '<h2 id="ankiTitle">' + copy.title + "</h2>" +
+            '<p>' + copy.text + "</p>" +
           "</div>" +
-          '<div class="anki-decks" role="group" aria-label="Колода карточек">' + ankiDeckButtonsHtml() + "</div>" +
+          (fixed ? "" : '<div class="anki-decks" role="group" aria-label="Колода карточек">' + ankiDeckButtonsHtml() + "</div>") +
         "</div>" +
         '<div class="anki-stats">' +
           '<div class="anki-stat anki-stat-due"><span>К повторению</span><strong data-anki-due>0</strong></div>' +
@@ -1733,9 +1808,12 @@
     syncAnkiReveal(c, now);
   }
 
-  function bindAnki() {
+  function bindAnki(lessonDeck) {
     const panel = document.getElementById("ankiPanel");
     if (!panel) return;
+    if (isAnkiLessonDeck(lessonDeck)) ankiDeckId = lessonDeck;
+    ankiRevealed = false;
+    ankiRenderedKey = null;
     panel.addEventListener("click", (event) => {
       const deckBtn = event.target.closest("[data-anki-deck]");
       if (deckBtn) {
@@ -1872,13 +1950,7 @@
     currentLessonId = null;
     document.title = "Шпаргалка — МатАнализ";
     window.scrollTo({ top: 0 });
-    if (ankiRefreshTimer) {
-      clearTimeout(ankiRefreshTimer);
-      ankiRefreshTimer = null;
-    }
-    ankiCurrentKey = null;
-    ankiRenderedKey = null;
-    ankiRevealed = false;
+    resetAnkiRuntime();
 
     main.innerHTML =
       '<div class="page">' +
@@ -3225,10 +3297,7 @@
 
   function route() {
     const hash = location.hash || "#/";
-    if (hash !== "#/cheatsheet" && ankiRefreshTimer) {
-      clearTimeout(ankiRefreshTimer);
-      ankiRefreshTimer = null;
-    }
+    resetAnkiRuntime();
     if (hash !== "#/game") leaveGame();
     if (hash === "#/game") {
       renderGame();
@@ -3292,9 +3361,7 @@
     knownTableRows = new Set();
     ankiState = {};
     ankiDeckId = "derivatives";
-    ankiCurrentKey = null;
-    ankiRevealed = false;
-    ankiRenderedKey = null;
+    resetAnkiRuntime();
     gameRecord = defaultGameRecord();
     saveProgress();
     saveSolved();
@@ -3312,6 +3379,18 @@
 
   /* ---------- keyboard ---------- */
 
+  function ankiShortcutAllowed(event) {
+    if (!ankiCurrentKey || !ankiPanelInView()) return false;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return false;
+    const active = document.activeElement;
+    if (!active || active === document.body) return true;
+    const tag = active.tagName || "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || active.isContentEditable) return false;
+    if (active.closest && active.closest("#ankiPanel")) return true;
+    if (active.closest && active.closest("button, a, summary, [role='button']")) return false;
+    return true;
+  }
+
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") closeMobile();
     if (location.hash === "#/game" && gameState && !gameState.ended && !gameState.locked) {
@@ -3325,19 +3404,16 @@
         }
       }
     }
-    if (location.hash === "#/cheatsheet" && ankiCurrentKey) {
-      const tag = (document.activeElement && document.activeElement.tagName) || "";
-      if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat) {
-        if (!ankiRevealed && (event.key === " " || event.code === "Space")) {
-          event.preventDefault();
-          revealAnkiCard();
-          return;
-        }
-        if (ankiRevealed && event.key >= "1" && event.key <= "4") {
-          event.preventDefault();
-          rateAnkiCard(ANKI_GRADE_IDS[Number(event.key) - 1]);
-          return;
-        }
+    if (ankiShortcutAllowed(event)) {
+      if (!ankiRevealed && (event.key === " " || event.code === "Space")) {
+        event.preventDefault();
+        revealAnkiCard();
+        return;
+      }
+      if (ankiRevealed && event.key >= "1" && event.key <= "4") {
+        event.preventDefault();
+        rateAnkiCard(ANKI_GRADE_IDS[Number(event.key) - 1]);
+        return;
       }
     }
     if (event.key === "/" && document.activeElement !== searchInput) {

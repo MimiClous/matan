@@ -128,6 +128,7 @@ window.MATAN_COURSE = [
         id: "elementary-derivatives",
         title: "Производные основных элементарных функций",
         minutes: 8,
+        ankiDeck: "derivatives",
         theory: String.raw`
 <p>Основная таблица производных (проверяется по определению или правилами):</p>
 <table>
@@ -745,6 +746,7 @@ window.MATAN_COURSE = [
         id: "maclaurin",
         title: "Формулы Маклорена основных функций",
         minutes: 9,
+        ankiDeck: "taylor",
         theory: String.raw`
 <p>Формула Маклорена — это формула Тейлора при \(x_0=0\):</p>
 \[ f(x)=\sum_{k=0}^{n}\frac{f^{(k)}(0)}{k!}x^k+R_n(x). \]
@@ -779,6 +781,7 @@ window.MATAN_COURSE = [
         id: "antiderivative",
         title: "Первообразная и неопределённый интеграл",
         minutes: 9,
+        ankiDeck: "integrals",
         theory: String.raw`
 <p><strong>Определение.</strong> \(F\) называется первообразной функции \(f\) на промежутке \(X\), если \(F'(x)=f(x)\) для всех \(x\in X\).</p>
 <p><strong>Теорема (о первообразных).</strong> Если \(F\) — первообразная \(f\) на \(X\), то все первообразные \(f\) на \(X\) имеют вид \(F(x)+C\).</p>

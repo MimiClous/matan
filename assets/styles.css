@@ -1681,7 +1681,7 @@ button, input, textarea { font-family: inherit; }
 /* ---------- Main content / headings ---------- */
 
 .content { padding: 44px clamp(20px, 4vw, 64px) 88px; }
-.page { max-width: 920px; }
+.page { max-width: 920px; overflow-x: clip; }
 
 .breadcrumbs {
   font-family: var(--mono);
@@ -1814,6 +1814,16 @@ button, input, textarea { font-family: inherit; }
 }
 .theory tbody tr:nth-child(even) { background: #0f0f0f; }
 .theory tbody tr:last-child td { border-bottom: 0; }
+.table-scroll {
+  max-width: 100%;
+  margin: 22px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+.theory .table-scroll > table { margin: 0; }
+.table-scroll::-webkit-scrollbar { height: 6px; }
+.table-scroll::-webkit-scrollbar-thumb { background: var(--border); }
 
 .theory .callout {
   padding: 16px 18px;
@@ -3254,6 +3264,7 @@ button, input, textarea { font-family: inherit; }
   border: 2px solid var(--border);
   background: #101010;
 }
+.anki-panel-lesson { margin-top: 24px; }
 .anki-panel [hidden] { display: none !important; }
 .anki-head {
   display: flex;
@@ -3746,7 +3757,7 @@ button, input, textarea { font-family: inherit; }
     gap: 10px;
   }
   .anki-face-body { font-size: 27px; }
-  .anki-back-wrap .anki-face-body { font-size: 22px; }
+  .anki-back-wrap .anki-face-body { font-size: clamp(15px, 4.1vw, 22px); }
   .anki-grade { min-height: 64px; }
 }
 
