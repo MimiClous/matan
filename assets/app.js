@@ -1958,7 +1958,7 @@
         '<header class="lesson-head">' +
           '<span class="lesson-kicker">Быстрый повтор &middot; формулы</span>' +
           '<h1 class="lesson-title">Шпаргалка</h1>' +
-          '<div class="lesson-meta"><span>Таблицы производных и интегралов</span><span>Anki-карточки</span><span>Разложения Маклорена</span><span>Ключевые теоремы</span></div>' +
+          '<div class="lesson-meta"><span>Таблицы производных, интегралов и Тейлора</span><span>Anki-карточки</span><span>Формулы и теоремы</span></div>' +
         "</header>" +
 
         ankiPanelHtml() +
@@ -1990,12 +1990,7 @@
           formulaStudyHtml("integral-parts-substitution", "\\[ \\int u\\,dv=uv-\\int v\\,du,\\qquad \\int f(\\varphi(x))\\varphi'(x)\\,dx=F(\\varphi(x))+C. \\]") +
 
           '<h2>Формулы Маклорена</h2>' +
-          formulaStudyHtml("maclaurin-exp", "\\[ e^x=1+x+\\frac{x^2}{2!}+\\dots+\\frac{x^n}{n!}+o(x^n) \\]") +
-          formulaStudyHtml("maclaurin-sin", "\\[ \\sin x=x-\\frac{x^3}{3!}+\\frac{x^5}{5!}-\\dots+(-1)^n\\frac{x^{2n+1}}{(2n+1)!}+o(x^{2n+2}) \\]") +
-          formulaStudyHtml("maclaurin-cos", "\\[ \\cos x=1-\\frac{x^2}{2!}+\\frac{x^4}{4!}-\\dots+(-1)^n\\frac{x^{2n}}{(2n)!}+o(x^{2n+1}) \\]") +
-          formulaStudyHtml("maclaurin-ln", "\\[ \\ln(1+x)=x-\\frac{x^2}{2}+\\frac{x^3}{3}-\\dots+(-1)^{n-1}\\frac{x^n}{n}+o(x^n) \\]") +
-          formulaStudyHtml("maclaurin-binomial", "\\[ (1+x)^\\alpha=1+\\alpha x+\\frac{\\alpha(\\alpha-1)}{2!}x^2+\\dots+o(x^n) \\]") +
-          formulaStudyHtml("maclaurin-geometric-sqrt", "\\[ \\frac1{1-x}=1+x+x^2+\\dots,\\qquad \\sqrt{1+x}=1+\\frac x2-\\frac{x^2}{8}+\\frac{x^3}{16}+o(x^3) \\]") +
+          studyTableHtml("taylor") +
 
           '<h2>Теоремы о среднем</h2>' +
           formulaStudyHtml("theorem-fermat", '<strong>Ферма:</strong> внутренняя точка экстремума дифференцируемой функции ⇒ \\(f\'(c)=0\\).', "study-theorem") +
