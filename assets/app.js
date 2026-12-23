@@ -8,6 +8,7 @@
   const STORAGE_PROGRESS = "matan.progress.v1";
   const STORAGE_SOLVED = "matan.solved.v1";
   const STORAGE_TABLES = "matan.tables.v1";
+  const STORAGE_ANKI = "matan.anki.v1";
   const STORAGE_LAST = "matan.last.v1";
   const STORAGE_GAME = "matan.game.v1";
 
@@ -85,6 +86,7 @@
   let completed = loadSet(STORAGE_PROGRESS);
   let solvedTasks = loadSet(STORAGE_SOLVED);
   let knownTableRows = loadSet(STORAGE_TABLES);
+  let ankiState = loadAnkiState();
   let gameRecord = loadGameRecord();
   let storageWarned = false;
   const openModules = new Set();
@@ -132,6 +134,32 @@
   }
   function saveTableProgress() {
     if (!safeSet(STORAGE_TABLES, JSON.stringify(Array.from(knownTableRows)))) warnStorage();
+  }
+  function loadAnkiState() {
+    const out = {};
+    try {
+      const raw = safeGet(STORAGE_ANKI);
+      const saved = raw ? JSON.parse(raw) : null;
+      if (!saved || typeof saved !== "object" || Array.isArray(saved)) return out;
+      Object.keys(saved).forEach((key) => {
+        const c = saved[key];
+        if (!c || typeof c !== "object") return;
+        const state = ["new", "learn", "review", "relearn"].indexOf(c.state) !== -1 ? c.state : "new";
+        out[key] = {
+          state: state,
+          step: Math.max(0, Math.min(1, Math.floor(Number(c.step) || 0))),
+          due: Number(c.due) || 0,
+          interval: Math.max(0, Number(c.interval) || 0),
+          ease: Math.max(1.3, Math.min(3, Number(c.ease) || 2.5)),
+          reps: Math.max(0, Math.floor(Number(c.reps) || 0)),
+          lapses: Math.max(0, Math.floor(Number(c.lapses) || 0))
+        };
+      });
+    } catch (e) { /* ignore */ }
+    return out;
+  }
+  function saveAnkiState() {
+    if (!safeSet(STORAGE_ANKI, JSON.stringify(ankiState))) warnStorage();
   }
 
   /* ---------- MathJax ---------- */
@@ -1261,6 +1289,482 @@
     });
   }
 
+  /* ---------- Anki cards ---------- */
+
+  const ANKI_DAY_MS = 24 * 60 * 60 * 1000;
+  const ANKI_GRADUATING_DAYS = 1;
+  const ANKI_EASY_DAYS = 4;
+  const ANKI_MIN_EASE = 1.3;
+  const ANKI_MAX_EASE = 3.0;
+  const ANKI_GRADE_IDS = ["again", "hard", "good", "easy"];
+  const ANKI_GRADES = [
+    { id: "again", label: "Снова", hint: "1" },
+    { id: "hard", label: "Трудно", hint: "2" },
+    { id: "good", label: "Хорошо", hint: "3" },
+    { id: "easy", label: "Легко", hint: "4" }
+  ];
+  const ANKI_DECKS = [
+    { id: "derivatives", code: "D", title: "Производные" },
+    { id: "integrals", code: "I", title: "Интегралы" },
+    { id: "tables", code: "ALL", title: "Все таблицы" }
+  ];
+  const ANKI_KIND_TITLES = { derivatives: "Производные", integrals: "Интегралы" };
+  const ANKI_STATE_LABELS = { "new": "Новая", learn: "Изучается", review: "Повторение", relearn: "Переучивание" };
+  let ankiDeckId = "derivatives";
+  let ankiCurrentKey = null;
+  let ankiRevealed = false;
+  let ankiRenderedKey = null;
+  let ankiRefreshTimer = null;
+
+  function ankiCountLabel(n, one, few, many) {
+    const mod10 = n % 10;
+    const mod100 = n % 100;
+    if (mod10 === 1 && mod100 !== 11) return one;
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
+    return many;
+  }
+
+  function ankiDefaultCard() {
+    return { state: "new", step: 0, due: 0, interval: 0, ease: 2.5, reps: 0, lapses: 0 };
+  }
+
+  function ankiGet(key) {
+    const saved = ankiState[key];
+    return saved ? Object.assign({}, saved) : ankiDefaultCard();
+  }
+
+  function ankiDeckCards(deckId) {
+    const kinds = deckId === "tables" ? ["derivatives", "integrals"] : [deckId];
+    const cards = [];
+    kinds.forEach((kind) => {
+      const spec = STUDY_TABLES[kind];
+      if (!spec) return;
+      spec.rows.forEach((row) => {
+        cards.push({ key: kind + ":" + row.id, kind: kind, row: row, spec: spec });
+      });
+    });
+    return cards;
+  }
+
+  function ankiFindCard(key) {
+    if (!key) return null;
+    const sep = key.indexOf(":");
+    if (sep < 0) return null;
+    const kind = key.slice(0, sep);
+    const id = key.slice(sep + 1);
+    const spec = STUDY_TABLES[kind];
+    if (!spec) return null;
+    const row = spec.rows.find((r) => r.id === id);
+    if (!row) return null;
+    return { key: key, kind: kind, row: row, spec: spec };
+  }
+
+  function ankiApplyGrade(card, grade, now) {
+    const c = Object.assign({}, card);
+    c.reps = (c.reps || 0) + 1;
+    c.last = now;
+
+    if (grade === "again") {
+      if (c.state === "review") {
+        c.state = "relearn";
+        c.lapses = (c.lapses || 0) + 1;
+        c.ease = Math.max(ANKI_MIN_EASE, c.ease - 0.2);
+        c.interval = ANKI_GRADUATING_DAYS;
+        c.step = 0;
+        c.due = now + 10 * 60 * 1000;
+      } else if (c.state === "relearn") {
+        c.step = 0;
+        c.due = now + 10 * 60 * 1000;
+      } else {
+        if (c.state === "new") {
+          c.state = "learn";
+          c.interval = 0;
+          c.ease = 2.5;
+        }
+        c.step = 0;
+        c.due = now + 60 * 1000;
+      }
+      return c;
+    }
+
+    if (c.state === "new" || c.state === "learn") {
+      if (c.state === "new") {
+        c.state = "learn";
+        c.step = 0;
+        c.interval = 0;
+        c.ease = 2.5;
+      }
+      if (grade === "hard") {
+        c.due = now + (c.step >= 1 ? 10 : 6) * 60 * 1000;
+        return c;
+      }
+      if (grade === "good") {
+        if (c.step < 1) {
+          c.step = 1;
+          c.due = now + 10 * 60 * 1000;
+        } else {
+          c.state = "review";
+          c.step = 0;
+          c.interval = ANKI_GRADUATING_DAYS;
+          c.due = now + c.interval * ANKI_DAY_MS;
+        }
+        return c;
+      }
+      if (grade === "easy") {
+        c.state = "review";
+        c.step = 0;
+        c.interval = ANKI_EASY_DAYS;
+        c.due = now + c.interval * ANKI_DAY_MS;
+        return c;
+      }
+    }
+
+    if (c.state === "review") {
+      if (grade === "hard") {
+        c.ease = Math.max(ANKI_MIN_EASE, c.ease - 0.15);
+        c.interval = Math.max(1, Math.ceil(c.interval * 1.2));
+      } else if (grade === "good") {
+        c.interval = Math.max(2, Math.round(c.interval * c.ease));
+      } else if (grade === "easy") {
+        c.ease = Math.min(ANKI_MAX_EASE, c.ease + 0.15);
+        c.interval = Math.max(4, Math.round(c.interval * c.ease * 1.3));
+      }
+      c.due = now + c.interval * ANKI_DAY_MS;
+      return c;
+    }
+
+    if (c.state === "relearn") {
+      if (grade === "hard") {
+        c.step = 0;
+        c.due = now + 10 * 60 * 1000;
+      } else if (grade === "good" || grade === "easy") {
+        c.state = "review";
+        c.step = 0;
+        c.interval = grade === "easy" ? ANKI_EASY_DAYS : ANKI_GRADUATING_DAYS;
+        c.due = now + c.interval * ANKI_DAY_MS;
+      }
+      return c;
+    }
+
+    return c;
+  }
+
+  function ankiIntervalLabel(card, now) {
+    if (!card) return "";
+    if (card.state === "learn" || card.state === "relearn") {
+      const mins = Math.max(1, Math.ceil((card.due - now) / 60000));
+      if (mins < 60) return mins + " мин";
+      const hours = Math.ceil(mins / 60);
+      if (hours < 24) return hours + " ч";
+      return Math.ceil(hours / 24) + " дн";
+    }
+    if (card.state === "review") {
+      const days = Math.max(1, Math.round(card.interval));
+      if (days >= 30) {
+        const months = Math.round((days / 30) * 10) / 10;
+        return String(months).replace(".", ",") + " мес";
+      }
+      return days + " дн";
+    }
+    return "";
+  }
+
+  function ankiWaitLabel(ms) {
+    const sec = Math.max(1, Math.ceil(ms / 1000));
+    if (sec < 60) return sec + " с";
+    const mins = Math.ceil(sec / 60);
+    if (mins < 60) return mins + " мин";
+    const hours = Math.ceil(mins / 60);
+    if (hours < 24) return hours + " ч";
+    return Math.ceil(hours / 24) + " дн";
+  }
+
+  function ankiPreviewLabels(card, now) {
+    const labels = {};
+    ANKI_GRADE_IDS.forEach((grade) => {
+      labels[grade] = ankiIntervalLabel(ankiApplyGrade(card, grade, now), now);
+    });
+    return labels;
+  }
+
+  function ankiDeckInfo(deckId, now) {
+    const info = { total: 0, fresh: 0, due: 0, learning: 0, review: 0 };
+    ankiDeckCards(deckId).forEach((card) => {
+      info.total++;
+      const c = ankiGet(card.key);
+      if (c.state === "new") {
+        info.fresh++;
+      } else if (c.state === "review") {
+        info.review++;
+        if (c.due <= now) info.due++;
+      } else {
+        info.learning++;
+        if (c.due <= now) info.due++;
+      }
+    });
+    return info;
+  }
+
+  function ankiBuildQueue(deckId, now) {
+    const due = [];
+    const fresh = [];
+    ankiDeckCards(deckId).forEach((card) => {
+      const c = ankiGet(card.key);
+      if (c.state === "new") fresh.push(card.key);
+      else if (c.due <= now) due.push({ key: card.key, due: c.due });
+    });
+    due.sort((a, b) => a.due - b.due || a.key.localeCompare(b.key));
+    return due.map((x) => x.key).concat(fresh);
+  }
+
+  function ankiNextDue(deckId, now) {
+    let next = 0;
+    ankiDeckCards(deckId).forEach((card) => {
+      const c = ankiGet(card.key);
+      if (c.state !== "new" && c.due > now && (!next || c.due < next)) next = c.due;
+    });
+    return next;
+  }
+
+  function ankiDeckButtonsHtml() {
+    return ANKI_DECKS.map((deck) =>
+      '<button type="button" class="anki-deck" data-anki-deck="' + deck.id + '" aria-pressed="false">' +
+        '<span class="anki-deck-code">' + deck.code + "</span>" +
+        '<span class="anki-deck-text"><strong>' + deck.title + '</strong><small data-anki-deck-count>—</small></span>' +
+      "</button>"
+    ).join("");
+  }
+
+  function ankiPanelHtml() {
+    return (
+      '<section class="anki-panel" id="ankiPanel" aria-labelledby="ankiTitle">' +
+        '<div class="anki-head">' +
+          '<div class="anki-copy">' +
+            '<span class="lesson-kicker">Anki-режим &middot; интервальное повторение</span>' +
+            '<h2 id="ankiTitle">Карточки таблиц</h2>' +
+            '<p>Вспомни ответ, открой карточку и оцени себя. «Снова», «Трудно», «Хорошо» и «Легко» ставят следующий показ по расписанию — как в Anki.</p>' +
+          "</div>" +
+          '<div class="anki-decks" role="group" aria-label="Колода карточек">' + ankiDeckButtonsHtml() + "</div>" +
+        "</div>" +
+        '<div class="anki-stats">' +
+          '<div class="anki-stat anki-stat-due"><span>К повторению</span><strong data-anki-due>0</strong></div>' +
+          '<div class="anki-stat anki-stat-new"><span>Новые</span><strong data-anki-new>0</strong></div>' +
+          '<div class="anki-stat"><span>В процессе</span><strong data-anki-learning>0</strong></div>' +
+          '<div class="anki-stat"><span>В повторении</span><strong data-anki-review>0</strong></div>' +
+        "</div>" +
+        '<div class="anki-stage" id="ankiStage">' +
+          '<div class="anki-card-top"><span id="ankiCardMeta">—</span><span class="anki-state" id="ankiStateLabel">Новая</span></div>' +
+          '<div class="anki-card" id="ankiCard">' +
+            '<div class="anki-face anki-front-wrap">' +
+              '<span class="anki-face-label" id="ankiFrontLabel">Функция</span>' +
+              '<div class="anki-face-body" id="ankiFront"></div>' +
+            "</div>" +
+            '<div class="anki-face anki-back-wrap" id="ankiBackWrap" hidden>' +
+              '<span class="anki-face-label" id="ankiBackLabel">Производная</span>' +
+              '<div class="anki-face-body" id="ankiBack"></div>' +
+            "</div>" +
+          "</div>" +
+          '<div class="anki-actions" id="ankiActions">' +
+            '<button type="button" class="btn btn-primary anki-reveal" id="ankiReveal">Показать ответ <kbd>Space</kbd></button>' +
+            '<div class="anki-grades" id="ankiGrades" hidden>' +
+              ANKI_GRADES.map((g) =>
+                '<button type="button" class="anki-grade anki-grade-' + g.id + '" data-anki-grade="' + g.id + '">' +
+                  "<span>" + g.label + "</span>" +
+                  '<small data-anki-interval="' + g.id + '">—</small>' +
+                  "<kbd>" + g.hint + "</kbd>" +
+                "</button>"
+              ).join("") +
+            "</div>" +
+          "</div>" +
+          '<div class="anki-empty" id="ankiEmpty" hidden>' +
+            "<strong>На сейчас карточек нет</strong>" +
+            '<p id="ankiEmptyText"></p>' +
+            '<button type="button" class="btn btn-ghost" id="ankiRefresh">Проверить снова</button>' +
+          "</div>" +
+          '<p class="anki-hint">Клавиши: <kbd>Space</kbd> — показать ответ, <kbd>1</kbd>–<kbd>4</kbd> — оценить. «Снова» вернёт карточку через минуту, «Хорошо» проведёт через учебные шаги, «Легко» отправит в повторение через несколько дней.</p>' +
+        "</div>" +
+      "</section>"
+    );
+  }
+
+  function syncAnkiReveal(cardState, now) {
+    const cardEl = document.getElementById("ankiCard");
+    const backWrap = document.getElementById("ankiBackWrap");
+    const revealBtn = document.getElementById("ankiReveal");
+    const grades = document.getElementById("ankiGrades");
+    if (cardEl) cardEl.classList.toggle("revealed", ankiRevealed);
+    if (backWrap) backWrap.hidden = !ankiRevealed;
+    if (revealBtn) revealBtn.hidden = ankiRevealed;
+    if (grades) grades.hidden = !ankiRevealed;
+    if (ankiRevealed) {
+      const labels = ankiPreviewLabels(cardState, now);
+      document.querySelectorAll("#ankiGrades [data-anki-interval]").forEach((el) => {
+        el.textContent = labels[el.dataset.ankiInterval] || "";
+      });
+    }
+  }
+
+  function revealAnkiCard() {
+    if (!ankiCurrentKey || ankiRevealed) return;
+    ankiRevealed = true;
+    syncAnkiReveal(ankiGet(ankiCurrentKey), Date.now());
+    typesetMath(document.getElementById("ankiBackWrap"));
+  }
+
+  function rateAnkiCard(grade) {
+    if (!ankiRevealed || !ankiCurrentKey) return;
+    const key = ankiCurrentKey;
+    const card = ankiFindCard(key);
+    if (!card) return;
+    const now = Date.now();
+    const next = ankiApplyGrade(ankiGet(key), grade, now);
+    ankiState[key] = next;
+    saveAnkiState();
+    const known = next.state === "review" && next.interval >= 1;
+    if (known) knownTableRows.add(key);
+    else knownTableRows.delete(key);
+    saveTableProgress();
+    updateStudyTable(card.kind);
+    ankiRevealed = false;
+    ankiRenderedKey = null;
+    renderAnkiPanel();
+  }
+
+  function renderAnkiPanel() {
+    const panel = document.getElementById("ankiPanel");
+    if (!panel) return;
+    if (ankiRefreshTimer) {
+      clearTimeout(ankiRefreshTimer);
+      ankiRefreshTimer = null;
+    }
+    const now = Date.now();
+
+    panel.querySelectorAll("[data-anki-deck]").forEach((btn) => {
+      const id = btn.dataset.ankiDeck;
+      const info = ankiDeckInfo(id, now);
+      btn.classList.toggle("active", id === ankiDeckId);
+      btn.setAttribute("aria-pressed", id === ankiDeckId ? "true" : "false");
+      const count = btn.querySelector("[data-anki-deck-count]");
+      if (count) {
+        let label = info.fresh + " " + ankiCountLabel(info.fresh, "новая", "новые", "новых");
+        if (!info.fresh) {
+          label = info.due ? info.due + " к повторению" : (info.learning ? info.learning + " в процессе" : "готово");
+        } else if (info.due) {
+          label = info.due + " к повторению · " + info.fresh + " " + ankiCountLabel(info.fresh, "новая", "новые", "новых");
+        }
+        count.textContent = label;
+      }
+    });
+
+    const info = ankiDeckInfo(ankiDeckId, now);
+    const setCount = (sel, value) => {
+      const el = panel.querySelector(sel);
+      if (el) el.textContent = String(value);
+    };
+    setCount("[data-anki-due]", info.due);
+    setCount("[data-anki-new]", info.fresh);
+    setCount("[data-anki-learning]", info.learning);
+    setCount("[data-anki-review]", info.review);
+
+    const queue = ankiBuildQueue(ankiDeckId, now);
+    const cardEl = document.getElementById("ankiCard");
+    const actions = document.getElementById("ankiActions");
+    const empty = document.getElementById("ankiEmpty");
+    const meta = document.getElementById("ankiCardMeta");
+    const stateLabel = document.getElementById("ankiStateLabel");
+    const deck = ANKI_DECKS.find((d) => d.id === ankiDeckId);
+
+    if (!queue.length) {
+      ankiCurrentKey = null;
+      ankiRenderedKey = null;
+      ankiRevealed = false;
+      if (cardEl) cardEl.hidden = true;
+      if (actions) actions.hidden = true;
+      if (empty) empty.hidden = false;
+      if (meta) meta.textContent = (deck ? deck.title : "Колода") + " · готово";
+      if (stateLabel) {
+        stateLabel.textContent = "Готово";
+        stateLabel.className = "anki-state state-done";
+      }
+      const nextDue = ankiNextDue(ankiDeckId, now);
+      const emptyText = document.getElementById("ankiEmptyText");
+      if (emptyText) {
+        emptyText.textContent = nextDue
+          ? "Все доступные карточки повторены. Следующая вернётся через " + ankiWaitLabel(nextDue - now) + "."
+          : "В этой колоде пока нет карточек.";
+      }
+      if (nextDue) {
+        const delay = Math.max(500, Math.min(60000, nextDue - now + 250));
+        ankiRefreshTimer = setTimeout(() => {
+          if (document.getElementById("ankiPanel")) renderAnkiPanel();
+        }, delay);
+      }
+      return;
+    }
+
+    if (empty) empty.hidden = true;
+    if (cardEl) cardEl.hidden = false;
+    if (actions) actions.hidden = false;
+
+    const key = queue[0];
+    ankiCurrentKey = key;
+    const card = ankiFindCard(key);
+    if (!card) return;
+    const c = ankiGet(key);
+    if (meta) meta.textContent = (ANKI_KIND_TITLES[card.kind] || "Таблица") + " · в очереди " + queue.length;
+    if (stateLabel) {
+      stateLabel.textContent = ANKI_STATE_LABELS[c.state] || "Новая";
+      stateLabel.className = "anki-state state-" + c.state;
+    }
+
+    if (ankiRenderedKey !== key) {
+      ankiRenderedKey = key;
+      ankiRevealed = false;
+      const frontLabel = document.getElementById("ankiFrontLabel");
+      const backLabel = document.getElementById("ankiBackLabel");
+      const front = document.getElementById("ankiFront");
+      const back = document.getElementById("ankiBack");
+      if (frontLabel) frontLabel.textContent = card.spec.headers[0];
+      if (backLabel) backLabel.textContent = card.spec.headers[1];
+      if (front) front.innerHTML = "\\(" + card.row.q + "\\)";
+      if (back) back.innerHTML = "\\(" + card.row.a + "\\)";
+      typesetMath(front);
+    }
+    syncAnkiReveal(c, now);
+  }
+
+  function bindAnki() {
+    const panel = document.getElementById("ankiPanel");
+    if (!panel) return;
+    panel.addEventListener("click", (event) => {
+      const deckBtn = event.target.closest("[data-anki-deck]");
+      if (deckBtn) {
+        ankiDeckId = deckBtn.dataset.ankiDeck;
+        ankiRevealed = false;
+        ankiRenderedKey = null;
+        renderAnkiPanel();
+        return;
+      }
+      const gradeBtn = event.target.closest("[data-anki-grade]");
+      if (gradeBtn) {
+        rateAnkiCard(gradeBtn.dataset.ankiGrade);
+        return;
+      }
+      if (event.target.closest("#ankiReveal")) {
+        revealAnkiCard();
+        return;
+      }
+      if (event.target.closest("#ankiRefresh")) {
+        ankiRevealed = false;
+        ankiRenderedKey = null;
+        renderAnkiPanel();
+        return;
+      }
+      if (event.target.closest("#ankiCard")) revealAnkiCard();
+    });
+    renderAnkiPanel();
+  }
+
   function formulaStudyHtml(key, content, extraClass) {
     return (
       '<div class="cheat-formula study-formula' + (extraClass ? " " + extraClass : "") + '" data-formula-key="formula:' + escapeAttr(key) + '">' +
@@ -1368,6 +1872,13 @@
     currentLessonId = null;
     document.title = "Шпаргалка — МатАнализ";
     window.scrollTo({ top: 0 });
+    if (ankiRefreshTimer) {
+      clearTimeout(ankiRefreshTimer);
+      ankiRefreshTimer = null;
+    }
+    ankiCurrentKey = null;
+    ankiRenderedKey = null;
+    ankiRevealed = false;
 
     main.innerHTML =
       '<div class="page">' +
@@ -1375,11 +1886,13 @@
         '<header class="lesson-head">' +
           '<span class="lesson-kicker">Быстрый повтор &middot; формулы</span>' +
           '<h1 class="lesson-title">Шпаргалка</h1>' +
-          '<div class="lesson-meta"><span>Таблицы производных и интегралов</span><span>Разложения Маклорена</span><span>Ключевые теоремы</span></div>' +
+          '<div class="lesson-meta"><span>Таблицы производных и интегралов</span><span>Anki-карточки</span><span>Разложения Маклорена</span><span>Ключевые теоремы</span></div>' +
         "</header>" +
 
+        ankiPanelHtml() +
+
         '<article class="theory cheat" id="cheatSheet">' +
-          '<p class="study-hint">Таблицы и формулы можно учить прямо здесь: нажмите «Учить таблицу» или «Учить формулы» — ответы скроются, отмечайте «Знаю» и перемешивайте строки. Прогресс сохраняется.</p>' +
+          '<p class="study-hint">Карточки Anki выше повторяют таблицы по интервалам. Ниже — быстрый режим: «Учить таблицу» и «Учить формулы» скрывают ответы в таблице, а «Знаю / Повторить» и перемешивание помогают пройтись по строкам. Прогресс сохраняется.</p>' +
           '<div class="study-bar study-formula-bar">' +
             '<div class="study-bar-main">' +
               '<div class="study-progress-text"><span>Формулы</span> <strong data-formula-count>0</strong> <span data-formula-total>/ 0</span></div>' +
@@ -1431,6 +1944,7 @@
     if (cheatsheetLink) cheatsheetLink.classList.add("active");
     updateProgressUI();
     closeMobile();
+    bindAnki();
     bindStudyTables();
     bindFormulaStudy();
     typesetMath(main);
@@ -2711,6 +3225,10 @@
 
   function route() {
     const hash = location.hash || "#/";
+    if (hash !== "#/cheatsheet" && ankiRefreshTimer) {
+      clearTimeout(ankiRefreshTimer);
+      ankiRefreshTimer = null;
+    }
     if (hash !== "#/game") leaveGame();
     if (hash === "#/game") {
       renderGame();
@@ -2764,18 +3282,24 @@
   /* ---------- reset ---------- */
 
   resetBtn.addEventListener("click", () => {
-    if (!completed.size && !solvedTasks.size && !knownTableRows.size && !gameRecord.games) {
+    if (!completed.size && !solvedTasks.size && !knownTableRows.size && !Object.keys(ankiState).length && !gameRecord.games) {
       toast("Прогресс и так пуст");
       return;
     }
-    if (!window.confirm("Сбросить весь прогресс, решённые задачи, выученные формулы и рекорд игры?")) return;
+    if (!window.confirm("Сбросить весь прогресс, решённые задачи, выученные формулы, расписание Anki и рекорд игры?")) return;
     completed = new Set();
     solvedTasks = new Set();
     knownTableRows = new Set();
+    ankiState = {};
+    ankiDeckId = "derivatives";
+    ankiCurrentKey = null;
+    ankiRevealed = false;
+    ankiRenderedKey = null;
     gameRecord = defaultGameRecord();
     saveProgress();
     saveSolved();
     saveTableProgress();
+    saveAnkiState();
     try {
       localStorage.removeItem(STORAGE_LAST);
       localStorage.removeItem(STORAGE_GAME);
@@ -2797,6 +3321,21 @@
         if (event.key >= "1" && event.key <= "4" && index >= 0) {
           event.preventDefault();
           answerGame(index);
+          return;
+        }
+      }
+    }
+    if (location.hash === "#/cheatsheet" && ankiCurrentKey) {
+      const tag = (document.activeElement && document.activeElement.tagName) || "";
+      if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat) {
+        if (!ankiRevealed && (event.key === " " || event.code === "Space")) {
+          event.preventDefault();
+          revealAnkiCard();
+          return;
+        }
+        if (ankiRevealed && event.key >= "1" && event.key <= "4") {
+          event.preventDefault();
+          rateAnkiCard(ANKI_GRADE_IDS[Number(event.key) - 1]);
           return;
         }
       }
