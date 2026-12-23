@@ -475,9 +475,9 @@
               '<span class="hg-live">арена онлайн</span>' +
             "</div>" +
             '<h2>Matan <span>Rush</span> <em class="hg-ver">3D</em></h2>' +
-            "<p>Лететь сквозь врата с верным ответом, держать серию и не растерять жизни за 60 секунд.</p>" +
+            "<p>Лети сквозь врата с верным ответом: 15 секунд на вопрос, серия включает overdrive ×3 и щит, а быстрые ответы приносят бонус.</p>" +
             '<div class="hg-chips">' +
-              '<span>4 режима</span><span>87 вопросов</span><span>3 жизни</span><span>серия &times;6</span>' +
+              '<span>4 режима</span><span>15 сек на вопрос</span><span>overdrive &times;3</span><span>3 жизни</span>' +
             "</div>" +
           "</div>" +
           '<div class="hg-visual">' + homeGameSceneSvg() + "</div>" +
@@ -1440,6 +1440,8 @@
 
   const GAME_DURATION = 60;
   const GAME_LIVES = 3;
+  const GAME_QTIME = 15;
+  const GAME_MULT_STEP = 5;
   const GAME_MODES = [
     { id: "mix", code: "MIX", title: "Микс", desc: "Формулы, теория и задачи вперемешку — максимальный вызов." },
     { id: "formulas", code: "FX", title: "Формулы", desc: "Таблицы производных и интегралов: найди правильный результат." },
@@ -1455,6 +1457,23 @@
     const mod10 = n % 10;
     const mod100 = n % 100;
     return n + (mod10 === 1 && mod100 !== 11 ? " вопрос" : " вопросов");
+  }
+
+  function gameStreakMultiplier(streak) {
+    return streak >= GAME_MULT_STEP * 2 ? 3 : (streak >= GAME_MULT_STEP ? 2 : 1);
+  }
+
+  function gameQuestionBase(q) {
+    const category = q && q.category ? q.category : "";
+    if (category.indexOf("Задача") === 0) return 130;
+    if (category.indexOf("Формулы") === 0) return 110;
+    return 100;
+  }
+
+  function gameSpeedBonus(qLeft) {
+    if (qLeft >= 10) return 50;
+    if (qLeft >= 6) return 25;
+    return 0;
   }
 
   function defaultGameRecord() {
@@ -1612,14 +1631,14 @@
         '<header class="lesson-head game-head">' +
           '<span class="lesson-kicker">3D-игра &middot; Matan Rush</span>' +
           '<h1 class="lesson-title">Matan <span class="accent">Rush</span></h1>' +
-          '<div class="lesson-meta"><span>3D-арена</span><span>60 секунд</span><span>3 жизни</span><span>серия увеличивает счёт</span></div>' +
+          '<div class="lesson-meta"><span>3D-арена</span><span>60 секунд</span><span>15 секунд на вопрос</span><span>3 жизни</span><span>overdrive ×3</span></div>' +
         "</header>" +
 
         '<div class="game-start-grid">' +
           '<div class="game-rules">' +
-            '<div class="game-rule"><span class="gr-n">01</span><div><strong>Веди корабль к вратам</strong><p>Наведи или нажми на вариант — корабль на 3D-арене пойдёт к нужным вратам. Клавиши 1–4 тоже работают.</p></div></div>' +
-            '<div class="game-rule"><span class="gr-n">02</span><div><strong>Держи серию</strong><p>Каждый верный ответ добавляет очки, а серия подряд увеличивает награду.</p></div></div>' +
-            '<div class="game-rule"><span class="gr-n">03</span><div><strong>Не теряй жизни</strong><p>Ошибка снимает одну жизнь и трясёт камеру. Три ошибки или ноль на таймере — финиш.</p></div></div>' +
+            '<div class="game-rule"><span class="gr-n">01</span><div><strong>Веди корабль к вратам</strong><p>Наведи или нажми на вариант — корабль пойдёт к нужным вратам, а корабельная пушка даст залп. На каждый вопрос 15 секунд: не успел — врата закрываются.</p></div></div>' +
+            '<div class="game-rule"><span class="gr-n">02</span><div><strong>Собирай overdrive</strong><p>Серия из 5 верных ответов включает множитель ×2 и выдаёт щит, из 10 — ×3. Щит поглощает одну ошибку или таймаут.</p></div></div>' +
+            '<div class="game-rule"><span class="gr-n">03</span><div><strong>Будь быстрым и не теряй жизни</strong><p>Ответ за 10+ секунд до закрытия врат даёт +50 к очкам. Ошибка без щита снимает жизнь; три ошибки или ноль на общем таймере — финиш.</p></div></div>' +
           "</div>" +
           '<div class="game-record-card">' +
             '<span class="grc-label">Личный рекорд</span>' +
@@ -1662,6 +1681,8 @@
       total: 0,
       mistakes: [],
       timeLeft: GAME_DURATION,
+      qLeft: GAME_QTIME,
+      shield: false,
       ended: false,
       locked: false,
       lastTick: Date.now(),
@@ -1672,7 +1693,10 @@
       shake: 0,
       answerIndex: null,
       correctIndex: null,
-      answerCorrect: null
+      answerCorrect: null,
+      shotTime: 0,
+      shotLane: 0,
+      shotCorrect: false
     };
     renderGamePlay();
     updateGameHud();
@@ -1690,7 +1714,7 @@
         '<div class="game-hud">' +
           '<div class="game-hud-cell game-timer"><span>Время</span><strong id="gameTime">' + GAME_DURATION + "</strong></div>" +
           '<div class="game-hud-cell"><span>Счёт</span><strong id="gameScore">0</strong></div>' +
-          '<div class="game-hud-cell"><span>Серия</span><strong id="gameStreak">x0</strong></div>' +
+          '<div class="game-hud-cell game-streak"><span>Серия</span><strong id="gameStreak">x0</strong></div>' +
           '<div class="game-hud-cell"><span>Жизни</span><strong id="gameLives" class="game-lives"></strong></div>' +
         "</div>" +
         '<div class="game-timebar"><i id="gameTimeFill"></i></div>' +
@@ -1703,6 +1727,7 @@
           '<div class="arena-scan" aria-hidden="true"></div>' +
         "</section>" +
         '<section class="game-stage" id="gameStage">' +
+          '<div class="game-qbar" id="gameQBar"><i id="gameQFill"></i></div>' +
           '<div class="game-qmeta"><span id="gameCategory"></span><span id="gameProgress"></span></div>' +
           '<div class="game-question" id="gameQuestion"></div>' +
           '<div class="game-options" id="gameOptions"></div>' +
@@ -1762,6 +1787,8 @@
     s.answerIndex = null;
     s.correctIndex = null;
     s.answerCorrect = null;
+    s.qLeft = GAME_QTIME;
+    s.shotTime = 0;
     if (category) category.textContent = q.category;
     if (progress) progress.textContent = "Вопрос " + (s.idx + 1);
     const arenaStatus = document.getElementById("arenaStatus");
@@ -1797,20 +1824,41 @@
     const livesEl = document.getElementById("gameLives");
     const fillEl = document.getElementById("gameTimeFill");
     const timerBox = document.querySelector(".game-timer");
+    const mult = gameStreakMultiplier(s.streak);
     if (timeEl) timeEl.textContent = String(Math.ceil(Math.max(0, s.timeLeft)));
     if (scoreEl) scoreEl.textContent = String(s.score);
-    if (streakEl) streakEl.textContent = "x" + s.streak;
+    if (streakEl) {
+      streakEl.innerHTML = "x" + s.streak + (mult > 1 ? '<small class="hud-mult">&times;' + mult + "</small>" : "");
+    }
+    const streakCell = document.querySelector(".game-streak");
+    if (streakCell) streakCell.classList.toggle("overdrive", mult > 1);
     if (livesEl) {
       let html = "";
       for (let i = 0; i < GAME_LIVES; i++) {
         html += '<span class="game-life' + (i < s.lives ? "" : " lost") + '"></span>';
       }
+      if (s.shield) html += '<span class="game-shield" title="Щит активен"></span>';
       livesEl.innerHTML = html;
     }
     if (fillEl) {
       fillEl.style.width = Math.max(0, Math.min(100, (s.timeLeft / GAME_DURATION) * 100)) + "%";
     }
     if (timerBox) timerBox.classList.toggle("danger", s.timeLeft <= 10);
+    const qFill = document.getElementById("gameQFill");
+    const qBar = document.getElementById("gameQBar");
+    if (qFill) qFill.style.width = Math.max(0, Math.min(100, (s.qLeft / GAME_QTIME) * 100)) + "%";
+    if (qBar) qBar.classList.toggle("danger", !s.locked && s.qLeft <= 5);
+    const arena = document.getElementById("gameArena");
+    if (arena) {
+      arena.classList.toggle("overdrive", mult > 1);
+      arena.classList.toggle("urgent", !s.locked && s.qLeft <= 4);
+    }
+    const arenaStatus = document.getElementById("arenaStatus");
+    if (arenaStatus && !s.locked && !s.ended) {
+      if (s.qLeft <= 5) arenaStatus.textContent = "ВРАТА ЗАКРЫВАЮТСЯ · " + Math.ceil(s.qLeft);
+      else if (mult > 1) arenaStatus.textContent = "OVERDRIVE ×" + mult + " · ВЫБЕРИ ВРАТА";
+      else arenaStatus.textContent = "ВЫБЕРИ ВРАТА";
+    }
   }
 
   function gameTick() {
@@ -1818,11 +1866,90 @@
     if (!s || s.ended) return;
     const now = Date.now();
     if (!s.locked) {
-      s.timeLeft = Math.max(0, s.timeLeft - (now - s.lastTick) / 1000);
+      const dt = (now - s.lastTick) / 1000;
+      s.timeLeft = Math.max(0, s.timeLeft - dt);
+      s.qLeft = Math.max(0, s.qLeft - dt);
     }
     s.lastTick = now;
     updateGameHud();
-    if (s.timeLeft <= 0 && !s.locked) endGame("time");
+    if (!s.locked && s.timeLeft <= 0) {
+      endGame("time");
+      return;
+    }
+    if (!s.locked && s.qLeft <= 0) timeoutQuestion();
+  }
+
+  function markGameAnswerButtons(q, index, correct) {
+    const optionsEl = document.getElementById("gameOptions");
+    const buttons = optionsEl ? Array.from(optionsEl.querySelectorAll(".game-option")) : [];
+    buttons.forEach((btn, i) => {
+      btn.disabled = true;
+      if (i === q.correct) btn.classList.add("correct");
+      if (i === index && !correct) btn.classList.add("wrong");
+    });
+  }
+
+  function registerGameMiss(s, q, chosen) {
+    s.streak = 0;
+    s.total++;
+    const shieldUsed = !!s.shield;
+    if (shieldUsed) s.shield = false;
+    else s.lives = Math.max(0, s.lives - 1);
+    s.mistakes.push({
+      prompt: q.prompt,
+      chosen: chosen,
+      correct: q.options[q.correct],
+      explain: q.explain || "",
+      category: q.category
+    });
+    return { shieldUsed: shieldUsed };
+  }
+
+  function scheduleNextGameQuestion(s, delay) {
+    if (s.lives <= 0) {
+      s.nextId = setTimeout(() => endGame("lives"), 1100);
+      return;
+    }
+    s.nextId = setTimeout(() => {
+      s.nextId = null;
+      if (!gameState || gameState !== s || s.ended) return;
+      s.idx++;
+      if (s.idx >= s.pool.length) {
+        endGame("pool");
+        return;
+      }
+      s.locked = false;
+      s.lastTick = Date.now();
+      renderGameQuestion();
+    }, delay);
+  }
+
+  function timeoutQuestion() {
+    const s = gameState;
+    if (!s || s.ended || s.locked) return;
+    const q = s.pool[s.idx];
+    if (!q) return;
+    s.locked = true;
+    s.hoverLane = -1;
+    s.answerIndex = null;
+    s.correctIndex = q.correct;
+    s.answerCorrect = false;
+    s.shake = 1;
+    const miss = registerGameMiss(s, q, "Время вышло");
+    markGameAnswerButtons(q, -1, false);
+    const arenaStatus = document.getElementById("arenaStatus");
+    if (arenaStatus) {
+      arenaStatus.textContent = "ВРЕМЯ ВЫШЛО · " + (miss.shieldUsed ? "ЩИТ ПОГЛОТИЛ УДАР" : "−1 ЖИЗНЬ");
+    }
+    const feedback = document.getElementById("gameFeedback");
+    if (feedback) {
+      feedback.className = "game-feedback show bad";
+      feedback.innerHTML = "<strong>Время вышло" + (miss.shieldUsed ? " · щит поглотил удар" : " · −1 жизнь") + "</strong>" +
+        '<div class="game-feedback-tags"><span class="fb-tag bad">врата закрылись</span></div>' +
+        (q.explain ? '<div class="game-explain">' + escapeHtml(q.explain) + "</div>" : "");
+    }
+    updateGameHud();
+    scheduleNextGameQuestion(s, 1300);
   }
 
   function answerGame(index) {
@@ -1836,62 +1963,61 @@
     s.answerIndex = index;
     s.correctIndex = q.correct;
     s.answerCorrect = correct;
+    s.shotTime = 0.001;
+    s.shotLane = index;
+    s.shotCorrect = correct;
     if (!correct) s.shake = 1;
     let gain = 0;
-    s.total++;
+    let speed = 0;
+    let mult = 1;
+    let shieldGained = false;
+    let shieldUsed = false;
     if (correct) {
+      s.total++;
       s.correct++;
       s.streak++;
       if (s.streak > s.bestStreak) s.bestStreak = s.streak;
-      gain = 100 + Math.min(s.streak - 1, 5) * 20;
+      mult = gameStreakMultiplier(s.streak);
+      speed = gameSpeedBonus(s.qLeft);
+      gain = Math.round((gameQuestionBase(q) + speed) * mult);
       s.score += gain;
+      if (s.streak % GAME_MULT_STEP === 0 && !s.shield) {
+        s.shield = true;
+        shieldGained = true;
+      }
     } else {
-      s.streak = 0;
-      s.lives = Math.max(0, s.lives - 1);
-      s.mistakes.push({
-        prompt: q.prompt,
-        chosen: q.options[index],
-        correct: q.options[q.correct],
-        explain: q.explain || "",
-        category: q.category
-      });
+      const miss = registerGameMiss(s, q, q.options[index]);
+      shieldUsed = miss.shieldUsed;
     }
 
-    const optionsEl = document.getElementById("gameOptions");
-    const buttons = optionsEl ? Array.from(optionsEl.querySelectorAll(".game-option")) : [];
-    buttons.forEach((btn, i) => {
-      btn.disabled = true;
-      if (i === q.correct) btn.classList.add("correct");
-      if (i === index && !correct) btn.classList.add("wrong");
-    });
+    markGameAnswerButtons(q, index, correct);
 
     const arenaStatus = document.getElementById("arenaStatus");
-    if (arenaStatus) arenaStatus.textContent = correct ? "ВЕРНО · +" + gain : "ОШИБКА";
+    if (arenaStatus) {
+      arenaStatus.textContent = correct
+        ? "ВЕРНО · +" + gain + (mult > 1 ? " · ×" + mult : "")
+        : "ОШИБКА · " + (shieldUsed ? "ЩИТ ПОГЛОТИЛ УДАР" : "−1 ЖИЗНЬ");
+    }
     const feedback = document.getElementById("gameFeedback");
+    let tags = "";
+    if (correct) {
+      const chips = [];
+      if (mult > 1) chips.push('<span class="fb-tag hot">&times;' + mult + " overdrive</span>");
+      if (speed > 0) chips.push('<span class="fb-tag">быстро +' + speed + "</span>");
+      if (shieldGained) chips.push('<span class="fb-tag shield">щит +1</span>');
+      if (chips.length) tags = '<div class="game-feedback-tags">' + chips.join("") + "</div>";
+    } else if (shieldUsed) {
+      tags = '<div class="game-feedback-tags"><span class="fb-tag shield">щит поглотил удар</span></div>';
+    }
     if (feedback) {
       feedback.className = "game-feedback show " + (correct ? "ok" : "bad");
-      feedback.innerHTML = "<strong>" + (correct ? "Верно! +" + gain : "Неверно") + "</strong>" +
+      feedback.innerHTML = "<strong>" +
+        (correct ? "Верно! +" + gain : (shieldUsed ? "Неверно · щит поглотил удар" : "Неверно · −1 жизнь")) +
+        "</strong>" + tags +
         (q.explain ? '<div class="game-explain">' + escapeHtml(q.explain) + "</div>" : "");
     }
     updateGameHud();
-
-    if (s.lives <= 0) {
-      s.nextId = setTimeout(() => endGame("lives"), 1100);
-      return;
-    }
-
-    s.nextId = setTimeout(() => {
-      s.nextId = null;
-      if (!gameState || gameState !== s || s.ended) return;
-      s.idx++;
-      if (s.idx >= s.pool.length) {
-        endGame("pool");
-        return;
-      }
-      s.locked = false;
-      s.lastTick = Date.now();
-      renderGameQuestion();
-    }, correct ? 800 : 1100);
+    scheduleNextGameQuestion(s, correct ? 800 : 1100);
   }
 
   function endGame(reason) {
@@ -2390,6 +2516,7 @@
     ctx.last = now;
     ctx.time += dt;
     const t = ctx.time;
+    const overdrive = s.streak >= GAME_MULT_STEP;
 
     const size = resizeGame3D(ctx);
     const width = size.width;
@@ -2397,6 +2524,10 @@
     const aspect = width / height;
 
     s.shake = Math.max(0, s.shake * Math.exp(-dt * 7));
+    if (s.shotTime > 0) {
+      s.shotTime += dt;
+      if (s.shotTime > 0.75) s.shotTime = 0;
+    }
     const targetX = s.locked && s.answerIndex !== null
       ? GAME_LANES[s.answerIndex]
       : (s.hoverLane >= 0 ? GAME_LANES[s.hoverLane] : 0);
@@ -2404,7 +2535,11 @@
 
     const shakeX = Math.sin(t * 70) * 0.16 * s.shake;
     const shakeY = Math.cos(t * 63) * 0.08 * s.shake;
-    const eye = [shakeX + Math.sin(t * 0.35) * 0.22, 2.6 + shakeY, 7.8];
+    const eye = [
+      shakeX + Math.sin(t * (overdrive ? 1.1 : 0.35)) * (overdrive ? 0.3 : 0.22),
+      2.6 + shakeY,
+      7.8
+    ];
     const target = [0, 1.15, -4.2];
     const view = m4LookAt(eye, target, [0, 1, 0]);
     const proj = m4Perspective(52 * Math.PI / 180, aspect, 0.1, 60);
@@ -2442,8 +2577,8 @@
       } else if (i === s.hoverLane) {
         state = "hover";
       }
-      let color = [0.42, 0.5, 0.1];
-      let glow = 0.18 + 0.08 * Math.sin(t * 2 + i);
+      let color = overdrive ? [0.52, 0.64, 0.13] : [0.42, 0.5, 0.1];
+      let glow = (overdrive ? 0.28 : 0.18) + 0.08 * Math.sin(t * (overdrive ? 3.2 : 2) + i);
       if (state === "hover") {
         color = [0.85, 0.996, 0.114];
         glow = 0.62 + 0.16 * Math.sin(t * 8 + i);
@@ -2457,8 +2592,11 @@
         color = [0.15, 0.18, 0.15];
         glow = 0.04;
       }
-      const gx = GAME_LANES[i] + Math.sin(t * 0.8 + i) * 0.015;
-      const pump = state === "hover" || state === "correct" ? 1 + Math.sin(t * 7) * 0.02 : 1;
+      const gx = GAME_LANES[i] + Math.sin(t * 0.8 + i) * 0.015 +
+        (state === "wrong" ? Math.sin(t * 60) * 0.05 * s.shake : 0);
+      const pump = state === "correct"
+        ? 1 + Math.sin(t * 10) * 0.06
+        : (state === "hover" ? 1 + Math.sin(t * 7) * 0.025 : 1);
       const gz = -6.0;
       drawGameBox(ctx, m4Model([gx - 0.86, 1.35, gz], [0.22, 2.7 * pump, 0.24]), color, glow);
       drawGameBox(ctx, m4Model([gx + 0.86, 1.35, gz], [0.22, 2.7 * pump, 0.24]), color, glow);
@@ -2470,17 +2608,59 @@
     const shipX = s.shipX;
     const shipY = 0.6 + Math.sin(t * 2.2) * 0.04;
     const shipZ = 1.25;
-    const shipColor = s.locked && s.answerCorrect === false ? [0.86, 0.82, 0.74] : [0.85, 0.996, 0.114];
-    const wingColor = s.locked && s.answerCorrect === false ? [0.55, 0.52, 0.48] : [0.55, 0.68, 0.1];
-    drawGameBox(ctx, m4Model([shipX, shipY, shipZ], [0.36, 0.18, 0.9]), shipColor, 0.45);
-    drawGameBox(ctx, m4Model([shipX, shipY - 0.01, shipZ + 0.24], [1.18, 0.06, 0.38]), wingColor, 0.22);
-    drawGameBox(ctx, m4Model([shipX, shipY + 0.03, shipZ - 0.56], [0.2, 0.12, 0.32]), shipColor, 0.55);
-    drawGameBox(ctx, m4Model([shipX - 0.22, shipY + 0.02, shipZ + 0.54], [0.11, 0.12, 0.16]), [1.0, 0.55, 0.18], 0.6);
-    drawGameBox(ctx, m4Model([shipX + 0.22, shipY + 0.02, shipZ + 0.54], [0.11, 0.12, 0.16]), [1.0, 0.55, 0.18], 0.6);
+    const shipColor = s.locked && s.answerCorrect === false
+      ? [0.86, 0.82, 0.74]
+      : (overdrive ? [0.93, 1.0, 0.32] : [0.85, 0.996, 0.114]);
+    const wingColor = s.locked && s.answerCorrect === false
+      ? [0.55, 0.52, 0.48]
+      : (overdrive ? [0.66, 0.8, 0.16] : [0.55, 0.68, 0.1]);
+    const shipGlow = overdrive ? 0.74 : 0.45;
+    drawGameBox(ctx, m4Model([shipX, shipY, shipZ], [0.36, 0.18, 0.9]), shipColor, shipGlow);
+    drawGameBox(ctx, m4Model([shipX, shipY - 0.01, shipZ + 0.24], [1.18, 0.06, 0.38]), wingColor, overdrive ? 0.4 : 0.22);
+    drawGameBox(ctx, m4Model([shipX, shipY + 0.03, shipZ - 0.56], [0.2, 0.12, 0.32]), shipColor, overdrive ? 0.85 : 0.55);
+    drawGameBox(ctx, m4Model([shipX - 0.22, shipY + 0.02, shipZ + 0.54], [0.11, 0.12, 0.16]), [1.0, 0.55, 0.18], overdrive ? 0.9 : 0.6);
+    drawGameBox(ctx, m4Model([shipX + 0.22, shipY + 0.02, shipZ + 0.54], [0.11, 0.12, 0.16]), [1.0, 0.55, 0.18], overdrive ? 0.9 : 0.6);
+
+    if (s.shotTime > 0 && s.locked) {
+      const st = s.shotTime;
+      const laneX = GAME_LANES[Math.max(0, Math.min(3, s.shotLane))];
+      const start = [shipX, shipY + 0.04, shipZ - 0.55];
+      const end = [laneX, 1.25, -5.75];
+      const dx = end[0] - start[0];
+      const dy = end[1] - start[1];
+      const dz = end[2] - start[2];
+      const fullLen = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+      const reach = Math.min(1, st / 0.14);
+      const live = st < 0.42 ? 1 : Math.max(0, 1 - (st - 0.42) / 0.18);
+      const len = fullLen * reach;
+      if (len > 0.05 && live > 0.01) {
+        const f = len / fullLen;
+        const cx = start[0] + dx * f * 0.5;
+        const cy = start[1] + dy * f * 0.5;
+        const cz = start[2] + dz * f * 0.5;
+        const yaw = Math.atan2(dx, dz);
+        const beamColor = s.shotCorrect ? [0.85, 0.996, 0.114] : [1.0, 0.34, 0.22];
+        drawGameBox(ctx, m4Model([cx, cy, cz], [0.075 * live, 0.075 * live, len], { y: yaw }), beamColor, 1.5);
+      }
+      if (st > 0.05 && st < 0.62) {
+        const bt = (st - 0.05) / 0.57;
+        const sparkColor = s.shotCorrect ? [0.85, 0.996, 0.114] : [1.0, 0.34, 0.22];
+        for (let k = 0; k < 10; k++) {
+          const ang = k * (Math.PI * 2 / 10) + 0.4;
+          const dist = 0.22 + bt * 0.95;
+          const sz = 0.13 * (1 - bt * 0.78);
+          if (sz <= 0.012) continue;
+          const px = laneX + Math.cos(ang) * dist;
+          const py = 1.45 + Math.sin(ang * 1.7) * dist * 0.8 + bt * 0.25;
+          const pz = -5.7 + Math.sin(ang) * dist * 0.35;
+          drawGameBox(ctx, m4Model([px, py, pz], [sz, sz, sz]), sparkColor, 1.1);
+        }
+      }
+    }
 
     gl.useProgram(ctx.stars.prog);
     gl.uniformMatrix4fv(ctx.stars.uViewProj, false, vp);
-    gl.uniform1f(ctx.stars.uTime, t);
+    gl.uniform1f(ctx.stars.uTime, t * (overdrive ? 2.2 : 1));
     gl.uniform1f(ctx.stars.uPixelRatio, ctx.dpr);
     gl.bindBuffer(gl.ARRAY_BUFFER, ctx.starBuf);
     gl.enableVertexAttribArray(ctx.stars.aPos);
